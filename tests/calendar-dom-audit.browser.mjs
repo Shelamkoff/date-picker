@@ -490,3 +490,184 @@ test('a no-op navigation inside a formatter does not cancel its outer calendar v
   })
   assert.deepEqual(result, { value: 16, text: 'Day 16', navigated: false })
 })
+
+for (const [action, successfulReads] of [['clear', 0], ['setValue', 1], ['navigate', 1], ['update', 1], ['selectToday', 2]]) {
+  test(`a clock failure during calendar ${action} preserves its value, month, and view`, async () => {
+    const result = await page.evaluate(async ({ action, successfulReads }) => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      document.body.append(host)
+      let remainingReads = Infinity
+      const notifications = []
+      const now = () => {
+        if (remainingReads-- <= 0) throw new Error('clock unavailable')
+        return new Date(2026, 9, 10, 12)
+      }
+      const picker = new CalendarDatePicker(host, {
+        inline: true, value: new Date(2026, 9, 9), weekStartsOn: 1, pickerLabel: 'Original label',
+        ...(action === 'update' ? {} : { now }),
+        onChange() { notifications.push('callback') },
+      })
+      host.addEventListener('date-picker-change', () => notifications.push('event'))
+      try {
+        const markup = host.innerHTML
+        // A clock can fail after model validation succeeds but before the
+        // controls and visible month have been prepared for the same action.
+        remainingReads = successfulReads
+        let error = null
+        try {
+          if (action === 'setValue') picker.setValue(new Date(2027, 2, 20))
+          else if (action === 'navigate') picker.navigate(1)
+          else if (action === 'update') picker.update({
+            minDate: new Date(2027, 2, 1), value: new Date(2027, 2, 20),
+            weekStartsOn: 0, pickerLabel: 'Changed label', now,
+          })
+          else picker[action]()
+        }
+        catch (caught) { error = caught.message }
+        remainingReads = Infinity
+        const after = {
+          error, value: picker.value?.getDate() ?? null, month: picker.snapshot.month,
+          weekStartsOn: picker.snapshot.weekStartsOn, unchanged: host.innerHTML === markup,
+          notifications: [...notifications],
+        }
+        let recovered = false
+        try { picker.setValue(new Date(2026, 9, 10)); recovered = picker.value?.getDate() === 10 }
+        catch { /* Rejected updates must also leave the original constraints usable. */ }
+        return { ...after, recovered }
+      }
+      finally { picker.destroy(); host.remove() }
+    }, { action, successfulReads })
+    assert.deepEqual(result, {
+      error: 'clock unavailable', value: 9, month: 10, weekStartsOn: 1,
+      unchanged: true, notifications: [], recovered: true,
+    })
+  })
+}
+
+for (const action of ['clear', 'setValue', 'navigate', 'update']) {
+  test(`a predicate failure for Today outside the viewed month rolls back calendar ${action}`, async () => {
+    const result = await page.evaluate(async action => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      document.body.append(host)
+      let fail = false
+      const notifications = []
+      const today = new Date()
+      const year = today.getFullYear() - 1
+      const picker = new CalendarDatePicker(host, {
+        inline: true, value: new Date(year, 9, 9), weekStartsOn: 1, pickerLabel: 'Original label',
+        disabledDate(date) {
+          if (fail && date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()) {
+            throw new Error('today rule unavailable')
+          }
+          return false
+        },
+        onChange() { notifications.push('callback') },
+      })
+      host.addEventListener('date-picker-change', () => notifications.push('event'))
+      try {
+        const markup = host.innerHTML
+        fail = true
+        let error = null
+        try {
+          if (action === 'setValue') picker.setValue(new Date(year, 9, 20))
+          else if (action === 'navigate') picker.navigate(1)
+          else if (action === 'update') picker.update({
+            minDate: new Date(year, 9, 15), value: new Date(year, 9, 20),
+            weekStartsOn: 0, pickerLabel: 'Changed label',
+          })
+          else picker.clear()
+        }
+        catch (caught) { error = caught.message }
+        const after = {
+          error, value: picker.value?.getDate() ?? null, month: picker.snapshot.month,
+          weekStartsOn: picker.snapshot.weekStartsOn, unchanged: host.innerHTML === markup,
+          notifications: [...notifications],
+        }
+        // Removing a broken callback must not replay it while staging options.
+        picker.update({ disabledDate: null })
+        let recovered = false
+        try { picker.setValue(new Date(year, 9, 10)); recovered = picker.value?.getDate() === 10 }
+        catch { /* Original bounds must survive the rejected update. */ }
+        return { ...after, recovered }
+      }
+      finally { picker.destroy(); host.remove() }
+    }, action)
+    assert.deepEqual(result, {
+      error: 'today rule unavailable', value: 9, month: 10, weekStartsOn: 1,
+      unchanged: true, notifications: [], recovered: true,
+    })
+  })
+}
+
+test('navigating with a changed predicate preserves the existing calendar selection', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let blocked = false
+    const notifications = []
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9),
+      disabledDate: date => blocked && date.getFullYear() === 2026 && date.getMonth() === 9 && date.getDate() === 9,
+      onChange() { notifications.push('callback') },
+    })
+    host.addEventListener('date-picker-change', () => notifications.push('event'))
+    try {
+      blocked = true
+      const navigated = picker.navigate(1)
+      return { navigated, value: picker.value?.getDate() ?? null, month: picker.snapshot.month, notifications }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { navigated: true, value: 9, month: 11, notifications: [] })
+})
+
+test('toggling a multiple date with a changed predicate preserves other selected dates', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let blocked = false
+    const notifications = []
+    const picker = new CalendarDatePicker(host, {
+      inline: true, mode: 'multiple', value: [new Date(2026, 9, 9), new Date(2026, 9, 10)],
+      disabledDate: date => blocked && date.getFullYear() === 2026 && date.getMonth() === 9 && date.getDate() === 9,
+      onChange(value) { notifications.push(['callback', value.map(date => date.getDate())]) },
+    })
+    host.addEventListener('date-picker-change', event => notifications.push(['event', event.detail.value.map(date => date.getDate())]))
+    try {
+      blocked = true
+      host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, 10)}"]`).click()
+      return { value: picker.value.map(date => date.getDate()), notifications }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { value: [9], notifications: [['callback', [9]], ['event', [9]]] })
+})
+
+test('a rejected range hover remains absent when a changed predicate later allows it', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let blocked = true
+    const picker = new CalendarDatePicker(host, {
+      inline: true, mode: 'range', value: { start: new Date(2026, 9, 15), end: null },
+      disabledDate: date => blocked && date.getFullYear() === 2026 && date.getMonth() === 9 && date.getDate() === 16,
+    })
+    try {
+      const preview = () => [...host.querySelectorAll('.sdp-calendar__day.is-preview')].map(day => day.textContent)
+      host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, 18)}"]`)
+        .dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      const before = preview()
+      blocked = false
+      picker.navigate(1)
+      picker.navigate(-1)
+      return { before, after: preview(), start: picker.value.start.getDate(), end: picker.value.end }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { before: [], after: [], start: 15, end: null })
+})

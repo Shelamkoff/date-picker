@@ -284,7 +284,7 @@ export class CalendarDatePicker {
     this.#mutate(revision => {
       const previous = this.#model.value
       let prepared: PreparedRender | undefined
-      if (this.#view.formatValue) {
+      if (this.#hasRenderCallbacks()) {
         const candidate = this.#prepareModel(this.#selectionOptions, { value })
         // A no-op replacement preserves both the viewed month and the pending
         // range preview. Validation still happens before reusing the model.
@@ -314,7 +314,7 @@ export class CalendarDatePicker {
       const state = Object.prototype.hasOwnProperty.call(options, 'value') && options.value !== undefined
         ? { value: options.value } : undefined
       let prepared: PreparedRender | undefined
-      if (nextView.formatValue) {
+      if (this.#hasRenderCallbacks(nextView, nextSelectionOptions)) {
         const candidate = this.#prepareModel(nextSelectionOptions, state)
         prepared = this.#prepareRender(candidate, nextView, nextView.inline || (this.#open && !nextView.disabled))
         if (this.#destroyed || revision !== this.#mutationRevision) return
@@ -490,6 +490,9 @@ export class CalendarDatePicker {
   // pointerover would discard the click target before pointerup.
   #refreshRangePreview(): void {
     const month = this.#model.getMonth()
+    // A hovered cell can be reachable while the intervening range is not.
+    // Remember only a preview the model accepted when staging later actions.
+    if (!month.days.some(day => day.preview)) this.#hoverDate = null
     for (const day of month.days) {
       const ordinal = civilDayNumber(day.year, day.month, day.day)
       const button = this.#dayByOrdinal(ordinal)
@@ -641,14 +644,17 @@ export class CalendarDatePicker {
     this.#hoverDate = date ? cloneDate(date) : null
   }
 
+  #hasRenderCallbacks(view = this.#view, options = this.#selectionOptions): boolean {
+    return Boolean(view.formatValue || options.now || options.disabledDate)
+  }
+
   #applyModelAction(
     action: (model: CalendarSelectionController) => boolean,
     options: { readonly focusedDay?: number | null; readonly clearHover?: boolean } = {},
   ): boolean {
     const previousRevision = this.#mutationRevision
     return this.#mutate(revision => {
-      const model = this.#view.formatValue ? this.#prepareModel(this.#selectionOptions) : this.#model
-      if (model !== this.#model && this.#hoverDate) model.hover(this.#hoverDate)
+      const model = this.#hasRenderCallbacks() ? this.#copyModel() : this.#model
       if (this.#destroyed || revision !== this.#mutationRevision) return false
       if (!action(model)) {
         if (revision === this.#mutationRevision) this.#mutationRevision = previousRevision
@@ -661,6 +667,23 @@ export class CalendarDatePicker {
       if (options.focusedDay !== undefined) this.#focusedDay = options.focusedDay
       return this.#render(prepared, revision)
     })
+  }
+
+  #copyModel(): CalendarSelectionController {
+    const { now, disabledDate } = this.#selectionOptions
+    let copying = true
+    // Reconstruct existing state without treating it as an options update.
+    // A dynamic predicate must not silently clear a selection on navigation.
+    // Capture the original callbacks, so repeated copies never wrap a copy.
+    const candidate = new CalendarSelectionController({
+      ...this.#selectionOptions,
+      now: () => copying ? new Date(0) : now ? now() : new Date(),
+      disabledDate: disabledDate ? date => !copying && disabledDate(date) : null,
+    }, this.#model.value)
+    candidate.setMonth(this.#model.year, this.#model.month)
+    if (this.#hoverDate) candidate.hover(this.#hoverDate)
+    copying = false
+    return candidate
   }
 
   #prepareModel(options: CalendarSelectionOptions, state?: { readonly value: CalendarSelectionValue }): CalendarSelectionController {
