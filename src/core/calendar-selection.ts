@@ -1,4 +1,4 @@
-import { cloneDate, dayInterval, daysInMonth, isValidDate } from './calendar.js'
+import { civilDayExists, cloneDate, dayInterval, daysInMonth, isValidDate } from './calendar.js'
 
 export type CalendarSelectionMode = 'single' | 'range' | 'multiple'
 export interface CalendarRange { readonly start: Date | null; readonly end: Date | null }
@@ -55,14 +55,29 @@ export function civilDayNumber(year: number, month: number, day: number): number
   const adjustedMonth = month + (month > 2 ? -3 : 9)
   const doy = Math.floor((153 * adjustedMonth + 2) / 5) + day - 1
   const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
-  return era * 146097 + doe - 719468
+  const eraDays = era * 146097
+  const absoluteDay = eraDays + doe
+  // Dates used by the picker stay on the number fast path. Exported civil
+  // helpers also accept large years whose intermediate epoch shift can exceed
+  // Number's precision while the final ordinal is still a safe integer.
+  const ordinal = Number.isSafeInteger(eraDays) && Number.isSafeInteger(absoluteDay)
+    ? absoluteDay - 719468
+    : Number(BigInt(era) * 146097n + BigInt(doe) - 719468n)
+  if (!Number.isSafeInteger(ordinal)) throw new RangeError('Civil day ordinal outside safe range')
+  return ordinal
 }
 
 export function civilDayParts(ordinal: number): Readonly<{ year: number; month: number; day: number }> {
   if (!Number.isSafeInteger(ordinal)) throw new RangeError('Invalid civil day ordinal')
   const z = ordinal + 719468
-  const era = Math.floor(z / 146097)
-  const doe = z - era * 146097
+  let era = Math.floor(z / 146097)
+  let doe = z - era * 146097
+  if (!Number.isSafeInteger(z)) {
+    const exactDay = BigInt(ordinal) + 719468n
+    const exactEra = (exactDay >= 0n ? exactDay : exactDay - 146096n) / 146097n
+    era = Number(exactEra)
+    doe = Number(exactDay - exactEra * 146097n)
+  }
   const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365)
   let year = yoe + era * 400
   const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
@@ -75,14 +90,18 @@ export function civilDayParts(ordinal: number): Readonly<{ year: number; month: 
 
 /** Sunday = 0, Monday = 1, etc. */
 export function civilWeekday(ordinal: number): number {
-  return ((ordinal + 4) % 7 + 7) % 7
+  return ((ordinal % 7 + 4) % 7 + 7) % 7
 }
 
 export function shiftCalendarMonth(year: number, month: number, delta: number): Readonly<{ year: number; month: number }> {
   if (!Number.isSafeInteger(year) || !Number.isInteger(month) || month < 1 || month > 12 || !Number.isSafeInteger(delta)) {
     throw new RangeError('Invalid calendar month')
   }
-  const index = year * 12 + month - 1 + delta
+  const yearStart = year * 12
+  const monthIndex = yearStart + (month - 1)
+  const index = Number.isSafeInteger(yearStart) && Number.isSafeInteger(monthIndex)
+    ? monthIndex + delta
+    : Number(BigInt(year) * 12n + BigInt(month - 1) + BigInt(delta))
   if (!Number.isSafeInteger(index)) throw new RangeError('Calendar month outside safe range')
   const nextYear = Math.floor(index / 12)
   return { year: nextYear, month: index - nextYear * 12 + 1 }
@@ -224,10 +243,10 @@ export class CalendarSelectionController {
     return cloneDate(now)
   }
 
-  #firstValue(): Date | null {
-    if (this.mode === 'single') return this.#value as Date | null
-    if (this.mode === 'multiple') return (this.#value as Date[])[0] ?? null
-    return (this.#value as CalendarRange).start
+  #firstValue(value: CalendarSelectionValue = this.#value): Date | null {
+    if (this.mode === 'single') return value as Date | null
+    if (this.mode === 'multiple') return (value as Date[])[0] ?? null
+    return (value as CalendarRange).start
   }
 
   #selectable(ordinal: number): Date | null {
@@ -267,11 +286,20 @@ export class CalendarSelectionController {
     const length = last - first + 1
     if (length < this.#options.minRangeDays || (this.#options.maxRangeDays !== null && length > this.#options.maxRangeDays)) return false
     if (!this.#selectable(first) || !this.#selectable(last)) return false
-    // Check the full civil interval, including skipped dates caused by timezone
-    // transitions (e.g. Pacific/Apia 2011-12-30). Bound iteration cost.
-    if (length > 36_600) return false
+    // Endpoints already establish the inclusive bounds. Interior days still
+    // need checking: timezone transitions can skip an entire local date, and
+    // an opaque disabledDate predicate may exclude any day in the interval.
+    // Without a predicate, avoid constructing and normalizing each selection.
+    // Consumers can explicitly bound this linear work through maxRangeDays.
     for (let n = first + 1; n < last; n += 1) {
-      if (!this.#selectable(n)) return false
+      if (this.#options.disabledDate) {
+        const date = localDay(n)
+        if (!date || this.#options.disabledDate(date)) return false
+      }
+      else {
+        const { year, month, day } = civilDayParts(n)
+        if (!civilDayExists(year, month, day)) return false
+      }
     }
     return true
   }
@@ -316,11 +344,30 @@ export class CalendarSelectionController {
   setValue(value: CalendarSelectionValue): void {
     const next = this.#normalizeValue(value)
     if (matches(next, this.#value, this.mode)) return
-    this.#value = next
-    this.#hoverDay = null
-    const date = this.#firstValue()
-    if (date) this.#setMonth(date.getFullYear(), date.getMonth() + 1)
+    this.#commitValue(next, this.#firstValue(next))
     this.#emit({ type: 'state', reason: 'external' })
+  }
+
+  #commitValue(value: CalendarSelectionValue, viewDate: Date | null): void {
+    const previousValue = this.#value
+    const previousYear = this.#year
+    const previousMonth = this.#month
+    const previousHover = this.#hoverDay
+    try {
+      this.#value = value
+      this.#hoverDay = null
+      if (viewDate) this.#setMonth(viewDate.getFullYear(), viewDate.getMonth() + 1)
+      // A selectable endpoint does not guarantee that every other cell in
+      // its month can be read. Validate before announcing the new selection.
+      this.getMonth()
+    }
+    catch (error) {
+      this.#value = previousValue
+      this.#year = previousYear
+      this.#month = previousMonth
+      this.#hoverDay = previousHover
+      throw error
+    }
   }
 
   update(
@@ -459,9 +506,7 @@ export class CalendarSelectionController {
       }
     }
     if (matches(this.#value, next, this.mode)) return false
-    this.#value = next
-    this.#hoverDay = null
-    this.#setMonth(normalized.getFullYear(), normalized.getMonth() + 1)
+    this.#commitValue(next, normalized)
     this.#emit({ type: 'change', reason, value: cloneValue(next) })
     return true
   }
