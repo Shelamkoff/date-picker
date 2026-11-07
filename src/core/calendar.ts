@@ -490,7 +490,14 @@ export function integerRange(start: number, end: number, step = 1): number[] {
   const safeStart = Math.trunc(start)
   const safeEnd = Math.trunc(end)
   const safeStep = Math.max(1, Math.trunc(step))
-  for (let value = safeStart; value <= safeEnd; value += safeStep) values.push(value)
+  for (let value = safeStart; value <= safeEnd;) {
+    values.push(value)
+    const next = value + safeStep
+    // Finite IEEE-754 numbers can be too large for the requested step to
+    // change their value. Stop instead of repeatedly appending that number.
+    if (next <= value) break
+    value = next
+  }
   return values
 }
 

@@ -392,20 +392,17 @@ export class DatePickerController {
     return result
   }
 
-  #minuteValuesForHour(
+  #minuteCandidatesForHour(
     year: number,
     month: number,
     day: number,
     hour: number,
     options: ResolvedDatePickerOptions,
     bounds: DateBounds,
-    resolveMinute: MinuteResolver,
   ): number[] {
     const values = new Set<number>(integerRange(0, 59, options.minuteStep))
     for (const minute of this.#boundaryMinutes(year, month, day, hour, bounds)) values.add(minute)
-    return [...values]
-      .sort((left, right) => left - right)
-      .filter(minute => resolveMinute(hour, minute).length > 0)
+    return [...values].sort((left, right) => left - right)
   }
 
   #minuteValueIsExposed(
@@ -523,19 +520,29 @@ export class DatePickerController {
       throw new RangeError('Selected local civil day has no representable whole minute')
     }
 
-    const requestedCandidate = nearestCandidate(
-      exactLocalDateTimes(
-        safeParts.year,
-        safeParts.month,
-        safeParts.day,
-        safeParts.hour,
-        safeParts.minute,
-      ),
-      this.#draft.getTime(),
+    const occurrences = exactLocalDateTimes(
+      safeParts.year,
+      safeParts.month,
+      safeParts.day,
+      safeParts.hour,
+      safeParts.minute,
     )
+    const boundedOccurrences = occurrences.filter(candidate => {
+      const time = candidate.getTime()
+      return (!this.#boundsValue.min || time >= this.#boundsValue.min.getTime())
+        && (!this.#boundsValue.max || time <= this.#boundsValue.max.getTime())
+    })
+    // Prefer a valid occurrence before clamping. The closer occurrence of a
+    // repeated local minute may lie outside the bounds while the other fits.
+    const requestedCandidate = nearestCandidate(boundedOccurrences, this.#draft.getTime())
+      ?? nearestCandidate(occurrences, this.#draft.getTime())
     const requested = requestedCandidate
       ? clampDate(requestedCandidate, this.#boundsValue)
       : new Date(this.#draft.getTime())
+    if (requestedCandidate && changedPart && !this.#matchesSelectedPart(requested, safeParts, changedPart)) {
+      const alternative = this.#selectedPeriodDate(safeParts, changedPart, requested)
+      if (alternative) return alternative
+    }
     const exactParts = requestedCandidate ? dateToParts(requested) : { ...safeParts }
     const resolveMinute = this.#minuteResolver(
       exactParts.year,
@@ -569,8 +576,91 @@ export class DatePickerController {
     )
     if (nearest) return nearest
 
+    if (changedPart) {
+      const alternative = this.#selectedPeriodDate(safeParts, changedPart, requested)
+      if (alternative) return alternative
+    }
     const fallback = this.#normalizeSelectableSeed(requested, this.#options, this.#boundsValue)
     return fallback
+  }
+
+  #matchesSelectedPart(date: Date, parts: DateParts, part: DatePart): boolean {
+    if (date.getFullYear() !== parts.year) return false
+    if (part === 'year') return true
+    if (date.getMonth() + 1 !== parts.month) return false
+    if (part === 'month') return true
+    if (date.getDate() !== parts.day) return false
+    if (part === 'day') return true
+    if (date.getHours() !== parts.hour) return false
+    return part === 'hour' || date.getMinutes() === parts.minute
+  }
+
+  #selectedPeriodDate(parts: DateParts, part: DatePart, reference: Date): Date | null {
+    switch (part) {
+      case 'year': return this.#selectableYearDate(parts.year)
+      case 'month': return this.#selectableMonthDate(parts.year, parts.month)
+      case 'day': return this.#selectableDayDate(parts.year, parts.month, parts.day)
+      case 'hour': return this.#nearestSelectableDate(
+        parts, reference, this.#options, this.#boundsValue, parts.hour,
+      )
+      case 'minute': return null
+    }
+  }
+
+  #periodEdgeCandidate(
+    interval: readonly [Date, Date],
+    contains: (date: Date) => boolean,
+  ): Date | null {
+    for (const edge of interval) {
+      const candidate = clampDate(edge, this.#boundsValue)
+      if (!contains(candidate)) continue
+      const parts = dateToParts(candidate)
+      if (!this.#options.enableTime || this.#minuteValueIsExposed(
+        parts.year, parts.month, parts.day, parts.hour, parts.minute, this.#options, this.#boundsValue,
+      )) return candidate
+      const normalized = this.#nearestSelectableDate(parts, candidate, this.#options, this.#boundsValue)
+      if (normalized) return normalized
+    }
+    return null
+  }
+
+  #selectableDayDate(year: number, month: number, day: number): Date | null {
+    const interval = dayInterval(year, month, day, this.#options.enableTime)
+    if (!interval || !rangeIntersects(interval[0], interval[1], this.#boundsValue)) return null
+    const edge = this.#periodEdgeCandidate(interval, date => sameCivilDate(date, year, month, day))
+    if (edge || !this.#options.enableTime) return edge
+
+    // Midnight rollbacks can interrupt a civil day with minutes belonging to
+    // the previous day. Its outer interval alone does not prove availability.
+    return this.#nearestSelectableDate(
+      { year, month, day, hour: 0, minute: 0 }, interval[0], this.#options, this.#boundsValue,
+    )
+  }
+
+  #selectableMonthDate(year: number, month: number): Date | null {
+    const interval = monthInterval(year, month, this.#options.enableTime)
+    if (!interval || !rangeIntersects(interval[0], interval[1], this.#boundsValue)) return null
+    const edge = this.#periodEdgeCandidate(
+      interval, date => date.getFullYear() === year && date.getMonth() + 1 === month,
+    )
+    if (edge) return edge
+    for (let day = 1; day <= daysInMonth(year, month); day += 1) {
+      const candidate = this.#selectableDayDate(year, month, day)
+      if (candidate) return candidate
+    }
+    return null
+  }
+
+  #selectableYearDate(year: number): Date | null {
+    const interval = yearInterval(year, this.#options.enableTime)
+    if (!interval || !rangeIntersects(interval[0], interval[1], this.#boundsValue)) return null
+    const edge = this.#periodEdgeCandidate(interval, date => date.getFullYear() === year)
+    if (edge) return edge
+    for (let month = 1; month <= 12; month += 1) {
+      const candidate = this.#selectableMonthDate(year, month)
+      if (candidate) return candidate
+    }
+    return null
   }
 
   #cacheKey(...parts: Array<string | number | boolean | null>): string {
@@ -588,44 +678,57 @@ export class DatePickerController {
       this.#options.enableTime,
       this.#options.pastYears,
       this.#options.futureYears,
+      this.#options.minuteStep,
     )
     if (this.#yearsCache?.key === key) return this.#yearsCache.values
 
+    let minYear = this.#boundsValue.min?.getFullYear()
+    let maxYear = this.#boundsValue.max?.getFullYear()
+    // A rollback just after New Year can put a later instant in the previous
+    // civil year. Derive the cutoffs from actual year intervals in that case.
+    if (minYear !== undefined && this.#boundsValue.min) {
+      while (true) {
+        const previous = yearInterval(minYear - 1, this.#options.enableTime)
+        if (!previous || previous[1].getTime() < this.#boundsValue.min.getTime()) break
+        minYear -= 1
+      }
+    }
+    if (maxYear !== undefined && this.#boundsValue.max) {
+      while (true) {
+        const next = yearInterval(maxYear + 1, this.#options.enableTime)
+        if (!next || next[0].getTime() > this.#boundsValue.max.getTime()) break
+        maxYear += 1
+      }
+    }
     const [start, end] = yearWindow(
       parts.year,
-      this.#boundsValue.min?.getFullYear(),
-      this.#boundsValue.max?.getFullYear(),
+      minYear,
+      maxYear,
       this.#options.pastYears,
       this.#options.futureYears,
     )
-    const values = integerRange(start, end).filter(year => {
-      const interval = yearInterval(year, this.#options.enableTime)
-      return interval !== null && rangeIntersects(interval[0], interval[1], this.#boundsValue)
-    })
+    const values = integerRange(start, end).filter(year => this.#selectableYearDate(year) !== null)
     this.#yearsCache = { key, values }
     return values
   }
 
   #months(parts: DateParts): readonly number[] {
-    const key = this.#cacheKey(parts.year, this.#boundsKey(), this.#options.enableTime)
+    const key = this.#cacheKey(parts.year, this.#boundsKey(), this.#options.enableTime, this.#options.minuteStep)
     if (this.#monthsCache?.key === key) return this.#monthsCache.values
 
-    const values = integerRange(1, 12).filter(month => {
-      const interval = monthInterval(parts.year, month, this.#options.enableTime)
-      return interval !== null && rangeIntersects(interval[0], interval[1], this.#boundsValue)
-    })
+    const values = integerRange(1, 12).filter(month => this.#selectableMonthDate(parts.year, month) !== null)
     this.#monthsCache = { key, values }
     return values
   }
 
   #days(parts: DateParts): readonly number[] {
-    const key = this.#cacheKey(parts.year, parts.month, this.#boundsKey(), this.#options.enableTime)
+    const key = this.#cacheKey(
+      parts.year, parts.month, this.#boundsKey(), this.#options.enableTime, this.#options.minuteStep,
+    )
     if (this.#daysCache?.key === key) return this.#daysCache.values
 
-    const values = integerRange(1, daysInMonth(parts.year, parts.month)).filter(day => {
-      const interval = dayInterval(parts.year, parts.month, day, this.#options.enableTime)
-      return interval !== null && rangeIntersects(interval[0], interval[1], this.#boundsValue)
-    })
+    const values = integerRange(1, daysInMonth(parts.year, parts.month))
+      .filter(day => this.#selectableDayDate(parts.year, parts.month, day) !== null)
     this.#daysCache = { key, values }
     return values
   }
@@ -636,15 +739,14 @@ export class DatePickerController {
     if (this.#hoursCache?.key === key) return this.#hoursCache.values
 
     const resolveMinute = this.#minuteResolver(parts.year, parts.month, parts.day, this.#boundsValue)
-    const values = integerRange(0, 23).filter(hour => this.#minuteValuesForHour(
+    const values = integerRange(0, 23).filter(hour => this.#minuteCandidatesForHour(
       parts.year,
       parts.month,
       parts.day,
       hour,
       this.#options,
       this.#boundsValue,
-      resolveMinute,
-    ).length > 0)
+    ).some(minute => resolveMinute(hour, minute).length > 0))
     this.#hoursCache = { key, values }
     return values
   }
@@ -662,15 +764,14 @@ export class DatePickerController {
     if (this.#minutesCache?.key === key) return this.#minutesCache.values
 
     const resolveMinute = this.#minuteResolver(parts.year, parts.month, parts.day, this.#boundsValue)
-    const values = this.#minuteValuesForHour(
+    const values = this.#minuteCandidatesForHour(
       parts.year,
       parts.month,
       parts.day,
       parts.hour,
       this.#options,
       this.#boundsValue,
-      resolveMinute,
-    )
+    ).filter(minute => resolveMinute(parts.hour, minute).length > 0)
     this.#minutesCache = { key, values }
     return values
   }
