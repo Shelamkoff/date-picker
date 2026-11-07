@@ -69,6 +69,15 @@ interface ViewOptions {
   onChange: ((value: Date | null, reason: DatePickerChangeReason) => void) | null
 }
 
+interface PreparedRender {
+  readonly open: boolean
+  readonly value: Date | null
+  readonly invalid: boolean
+  readonly formatted: string
+  readonly snapshot: DatePickerSnapshot | null
+  readonly items: Readonly<Record<DatePart, readonly WheelItem[]>> | null
+}
+
 export interface DatePickerChangeDetail {
   readonly value: Date | null
   readonly reason: DatePickerChangeReason
@@ -121,6 +130,9 @@ export class DatePicker {
   #destroyed = false
   #valueId: string
   #popoverId: string
+  #lastRender: PreparedRender | undefined
+  #mutationRevision = 0
+  #wheelsInteractive = false
 
   constructor(host: HTMLElement, options: DatePickerWidgetOptions = {}) {
     if (!isElementHost(host)) throw new TypeError('DatePicker host must be an HTMLElement-like DOM element')
@@ -236,7 +248,13 @@ export class DatePicker {
     this.#nowButton = nowButton
 
     this.#setWheelsInteractive(false)
-    this.#render()
+    try {
+      this.#render()
+    }
+    catch (error) {
+      this.destroy()
+      throw error
+    }
     host.append(root)
   }
 
@@ -259,13 +277,23 @@ export class DatePicker {
   setValue(value: Date | null): void {
     this.#assertAlive()
     this.#cancelWheelGestures()
-    this.#controller.setValue(value)
-    this.#render()
+    this.#mutateAndRender(() => this.#controller.setValue(value))
     this.#recenterOpenWheels()
   }
 
   update(options: Partial<DatePickerWidgetOptions>): void {
     this.#assertAlive()
+    const revision = ++this.#mutationRevision
+    try {
+      this.#applyOptions(options, revision)
+    }
+    catch (error) {
+      if (!this.#destroyed && revision === this.#mutationRevision) this.#mutationRevision -= 1
+      throw error
+    }
+  }
+
+  #applyOptions(options: Partial<DatePickerWidgetOptions>, revision: number): void {
     if (hasOwn(options, 'value') && options.value != null && !isValidDate(options.value)) {
       throw new RangeError('value must be null or a valid Date')
     }
@@ -273,6 +301,20 @@ export class DatePicker {
     const nextView = resolveViewOptions(this.#view, options)
     const hasValue = hasOwn(options, 'value') && options.value !== undefined
     const hasCoreOptions = CORE_OPTION_KEYS.some(key => options[key] !== undefined)
+
+    // User formatters must finish before either configuration or DOM is changed.
+    let prepared: PreparedRender | undefined
+    if (nextView.formatValue || nextView.formatMonth) {
+      const current = this.#controller.snapshot
+      const candidate = new DatePickerController({ ...current.options, now: () => current.draft }, current.draft)
+      candidate.setValue(current.value)
+      if (current.isOpen) candidate.open(current.draft)
+      if (hasValue) candidate.configure(options, { value: options.value ?? null })
+      else if (hasCoreOptions) candidate.setOptions(options)
+      if (nextView.disabled) candidate.close()
+      prepared = this.#prepareRender(candidate, nextView)
+    }
+    if (this.#destroyed || revision !== this.#mutationRevision) return
 
     if (hasValue || hasCoreOptions) {
       this.#cancelWheelGestures()
@@ -282,8 +324,7 @@ export class DatePicker {
 
     this.#view = nextView
     if (this.#view.disabled && this.#controller.isOpen) this.#controller.close()
-    this.#render()
-    if (hasValue || hasCoreOptions) this.#recenterOpenWheels()
+    if (this.#render(prepared, revision) && (hasValue || hasCoreOptions)) this.#recenterOpenWheels()
   }
 
   open(): void {
@@ -291,8 +332,7 @@ export class DatePicker {
     if (this.#view.disabled) return
 
     this.#cancelWheelGestures()
-    this.#controller.open()
-    this.#render()
+    if (!this.#mutateAndRender(() => this.#controller.open()).rendered) return
     this.#setWheelsInteractive(true)
     this.#recenterOpenWheels()
     this.#queuePopoverPosition()
@@ -305,8 +345,7 @@ export class DatePicker {
   close(): void {
     if (this.#destroyed) return
     this.#setWheelsInteractive(false)
-    this.#controller.close()
-    this.#render()
+    this.#mutateAndRender(() => this.#controller.close())
   }
 
   toggle(): void {
@@ -322,9 +361,11 @@ export class DatePicker {
     const restoreFocus = isNodeLike(activeBefore) && this.element.contains(activeBefore)
 
     this.#setWheelsInteractive(false)
-    this.#controller.clear()
-    this.#controller.close()
-    this.#render()
+    const { rendered } = this.#mutateAndRender(() => {
+      this.#controller.clear()
+      this.#controller.close()
+    })
+    if (!rendered) return
     this.#publishChange(null, 'clear')
 
     queueMicrotask(() => {
@@ -343,8 +384,8 @@ export class DatePicker {
 
     const before = this.#controller.value?.getTime() ?? null
     this.#cancelWheelGestures()
-    const next = this.#controller.selectNow()
-    this.#render()
+    const { result: next, rendered } = this.#mutateAndRender(() => this.#controller.selectNow())
+    if (!rendered) return
     this.#recenterOpenWheels()
     if (before !== next.getTime()) this.#publishChange(next, 'now')
   }
@@ -356,7 +397,9 @@ export class DatePicker {
 
   destroy(): void {
     if (this.#destroyed) return
+    this.#mutationRevision += 1
     this.#destroyed = true
+    this.#controller.close()
     this.#detachDocumentPointer()
     this.#detachViewportListeners()
     this.#setWheelsInteractive(false)
@@ -387,13 +430,14 @@ export class DatePicker {
     if (this.#destroyed || this.#view.disabled || !this.#controller.isOpen) return
 
     const before = this.#controller.value?.getTime() ?? null
-    if (!this.#controller.select(part, value)) {
+    const { result: selected, rendered } = this.#mutateAndRender(() => this.#controller.select(part, value))
+    if (!rendered) return
+    if (!selected) {
       this.#wheelForPart(part).recenter()
       return
     }
 
     const next = this.#controller.value
-    this.#render()
     if (next && before !== next.getTime()) this.#publishChange(next, 'select')
   }
 
@@ -423,10 +467,61 @@ export class DatePicker {
     }))
   }
 
-  #render(): void {
-    const open = this.#controller.isOpen
-    const value = this.#controller.value
-    const invalid = this.#view.invalid || this.#controller.isOutOfRange
+  #mutateAndRender<T>(mutate: () => T): { readonly result: T; readonly rendered: boolean } {
+    const revision = ++this.#mutationRevision
+    const previous = this.#view.formatValue || this.#view.formatMonth ? this.#controller.snapshot : null
+    const previousRender = this.#lastRender
+    try {
+      const result = mutate()
+      const rendered = !this.#destroyed && revision === this.#mutationRevision && this.#render(undefined, revision)
+      return { result, rendered }
+    }
+    catch (error) {
+      if (previous && !this.#destroyed && revision === this.#mutationRevision) {
+        // The widget owns this controller; no external subscriptions are emitted.
+        this.#controller.setValue(previous.draft)
+        this.#controller.setValue(previous.value)
+        if (previous.isOpen) this.#controller.open(previous.draft)
+        else this.#controller.close()
+        if (previousRender) this.#render(previousRender)
+        this.#setWheelsInteractive(previous.isOpen)
+      }
+      if (!this.#destroyed && revision === this.#mutationRevision) this.#mutationRevision -= 1
+      throw error
+    }
+  }
+
+  #prepareRender(controller = this.#controller, view = this.#view): PreparedRender {
+    const open = controller.isOpen
+    const value = controller.value
+    const formatted = value
+      ? view.formatValue?.(cloneDate(value))
+        ?? formatDatePickerValue(value, controller.enableTime, view.locale)
+      : ''
+    const snapshot = open ? controller.snapshot : null
+    let items: PreparedRender['items'] = null
+    if (snapshot) {
+      const customMonthFormatter = view.formatMonth
+      const monthLabel = customMonthFormatter
+        ? (month: number): string => formatCustomMonth(customMonthFormatter, month, view.locale)
+        : createMonthFormatter(view.locale, view.monthDisplay)
+      const twoDigits = createNumberFormatter(view.locale, 2, false)
+      const yearLabel = createNumberFormatter(view.locale, 1, false)
+      items = {
+        day: numberItems(snapshot.columns.days, twoDigits),
+        month: numberItems(snapshot.columns.months, monthLabel),
+        year: numberItems(snapshot.columns.years, yearLabel),
+        hour: numberItems(snapshot.columns.hours, twoDigits),
+        minute: numberItems(snapshot.columns.minutes, twoDigits),
+      }
+    }
+    return { open, value, formatted, snapshot, items, invalid: view.invalid || controller.isOutOfRange }
+  }
+
+  #render(prepared?: PreparedRender, revision = this.#mutationRevision): boolean {
+    const ready = prepared ?? this.#prepareRender()
+    if (this.#destroyed || revision !== this.#mutationRevision) return false
+    const { open, value, invalid, formatted, snapshot, items } = ready
 
     this.element.classList.toggle('is-disabled', this.#view.disabled)
     this.element.classList.toggle('is-invalid', invalid)
@@ -439,10 +534,6 @@ export class DatePicker {
     setOptionalAttribute(this.#trigger, 'aria-describedby', this.#view.ariaDescribedby)
     setOptionalAttribute(this.#trigger, 'aria-invalid', invalid ? 'true' : undefined)
 
-    const formatted = value
-      ? this.#view.formatValue?.(cloneDate(value))
-        ?? formatDatePickerValue(value, this.#controller.enableTime, this.#view.locale)
-      : ''
     this.#valueElement.textContent = formatted || this.#view.placeholder
     this.#valueElement.classList.toggle('is-placeholder', !formatted)
 
@@ -480,20 +571,13 @@ export class DatePicker {
     this.#hourWheel.setLoop(this.#view.loop)
     this.#minuteWheel.setLoop(this.#view.loop)
 
-    if (open) {
-      const snapshot = this.#controller.snapshot
-      const customMonthFormatter = this.#view.formatMonth
-      const monthLabel = customMonthFormatter
-        ? (month: number): string => formatCustomMonth(customMonthFormatter, month, this.#view.locale)
-        : createMonthFormatter(this.#view.locale, this.#view.monthDisplay)
-      const twoDigits = createNumberFormatter(this.#view.locale, 2, false)
-      const yearLabel = createNumberFormatter(this.#view.locale, 1, false)
+    if (snapshot && items) {
       this.#monthWheel.element.style.width = monthWheelWidth(this.#view)
-      this.#dayWheel.setItems(numberItems(snapshot.columns.days, twoDigits), snapshot.parts.day)
-      this.#monthWheel.setItems(numberItems(snapshot.columns.months, monthLabel), snapshot.parts.month)
-      this.#yearWheel.setItems(numberItems(snapshot.columns.years, yearLabel), snapshot.parts.year)
-      this.#hourWheel.setItems(numberItems(snapshot.columns.hours, twoDigits), snapshot.parts.hour)
-      this.#minuteWheel.setItems(numberItems(snapshot.columns.minutes, twoDigits), snapshot.parts.minute)
+      this.#dayWheel.setItems(items.day, snapshot.parts.day)
+      this.#monthWheel.setItems(items.month, snapshot.parts.month)
+      this.#yearWheel.setItems(items.year, snapshot.parts.year)
+      this.#hourWheel.setItems(items.hour, snapshot.parts.hour)
+      this.#minuteWheel.setItems(items.minute, snapshot.parts.minute)
 
       const showTime = snapshot.options.enableTime
       this.#timeSeparator.hidden = !showTime
@@ -513,6 +597,10 @@ export class DatePicker {
     if (nowText) nowText.textContent = this.#view.nowLabel
 
     if (open) {
+      if (!this.#wheelsInteractive) {
+        this.#setWheelsInteractive(true)
+        this.#recenterOpenWheels()
+      }
       this.#attachDocumentPointer()
       this.#attachViewportListeners()
     }
@@ -520,6 +608,8 @@ export class DatePicker {
       this.#detachDocumentPointer()
       this.#detachViewportListeners()
     }
+    this.#lastRender = ready
+    return true
   }
 
   #cancelWheelGestures(): void {
@@ -531,7 +621,7 @@ export class DatePicker {
   }
 
   #recenterOpenWheels(): void {
-    if (!this.#controller.isOpen) return
+    if (this.#destroyed || !this.#controller.isOpen) return
     this.#dayWheel.recenter()
     this.#monthWheel.recenter()
     this.#yearWheel.recenter()
@@ -540,6 +630,7 @@ export class DatePicker {
   }
 
   #setWheelsInteractive(interactive: boolean): void {
+    this.#wheelsInteractive = interactive
     this.#dayWheel.setInteractive(interactive)
     this.#monthWheel.setInteractive(interactive)
     this.#yearWheel.setInteractive(interactive)

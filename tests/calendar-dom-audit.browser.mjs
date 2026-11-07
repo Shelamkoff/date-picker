@@ -1,0 +1,492 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { launchTestBrowser } from './browser-support.mjs'
+
+let browser
+let page
+const errors = []
+
+before(async () => {
+  const launched = await launchTestBrowser()
+  browser = launched.browser
+  page = await browser.newPage({ viewport: { width: 1200, height: 900 }, timezoneId: 'UTC' })
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(launched.url, { waitUntil: 'networkidle' })
+})
+
+after(async () => {
+  try { assert.deepEqual(errors, [], 'calendar operations must not cause uncaught browser errors') }
+  finally { await browser?.close() }
+})
+
+for (const mode of ['single', 'range', 'multiple']) {
+  test(`calendar ${mode} change event preserves the action value across a reentrant callback`, async () => {
+    const result = await page.evaluate(async mode => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      document.body.append(host)
+      const days = value => value instanceof Date ? [value.getDate()]
+        : Array.isArray(value) ? value.map(date => date.getDate())
+          : value?.start ? [value.start.getDate(), ...(value.end ? [value.end.getDate()] : [])] : []
+      const makeValue = date => mode === 'single' ? date
+        : mode === 'range' ? { start: date, end: null } : [date]
+      const events = []
+      host.addEventListener('date-picker-change', event => {
+        events.push({ days: days(event.detail.value), mode: event.detail.mode, reason: event.detail.reason })
+      })
+      const picker = new CalendarDatePicker(host, {
+        inline: true, mode, now: () => new Date(2026, 9, 9, 12),
+        onChange(value) {
+          const date = value instanceof Date ? value : Array.isArray(value) ? value[0] : value.start
+          date.setDate(1)
+          picker.setValue(makeValue(new Date(2026, 9, 20)))
+        },
+      })
+      try {
+        picker.selectToday()
+        return { events, current: days(picker.value) }
+      }
+      finally { picker.destroy(); host.remove() }
+    }, mode)
+    assert.deepEqual(result, {
+      events: [{ days: [9], mode, reason: 'today' }], current: [20],
+    })
+  })
+}
+
+test('updating calendar bounds keeps keyboard focus on an available day', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9), now: () => new Date(2026, 9, 9, 12),
+    })
+    try {
+      picker.focus()
+      picker.update({ minDate: new Date(2026, 9, 10) })
+      return {
+        day: host.querySelector('.sdp-calendar__day:focus')?.textContent ?? null,
+        tabStops: host.querySelectorAll('.sdp-calendar__day[tabindex="0"]:not(:disabled)').length,
+        value: picker.value,
+      }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { day: '10', tabStops: 1, value: null })
+})
+
+test('setting a date in a new month retains calendar focus and an open popup', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      value: new Date(2026, 9, 9), now: () => new Date(2026, 9, 9, 12),
+    })
+    try {
+      picker.open()
+      await Promise.resolve()
+      picker.setValue(new Date(2027, 2, 15))
+      await Promise.resolve()
+      return {
+        day: host.querySelector('.sdp-calendar__day:focus')?.textContent ?? null,
+        month: picker.snapshot.month, open: picker.isOpen,
+      }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { day: '15', month: 3, open: true })
+})
+
+test('a calendar with no available days retains focus on an enabled control', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9), now: () => new Date(2026, 9, 9, 12),
+    })
+    try {
+      picker.focus()
+      picker.update({ disabledDate: () => true })
+      const focused = document.activeElement
+      return { inside: host.contains(focused), enabled: focused?.disabled === false }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { inside: true, enabled: true })
+})
+
+for (const notify of ['callback', 'event']) {
+  test(`calendar selection respects focus moved by a change ${notify}`, async () => {
+    const result = await page.evaluate(async notify => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      const nextInput = document.createElement('input')
+      document.body.append(host, nextInput)
+      const picker = new CalendarDatePicker(host, {
+        now: () => new Date(2026, 9, 9, 12),
+        onChange: notify === 'callback' ? () => nextInput.focus() : null,
+      })
+      if (notify === 'event') host.addEventListener('date-picker-change', () => nextInput.focus())
+      try {
+        picker.open()
+        await Promise.resolve()
+        picker.selectToday()
+        return { nextFocused: document.activeElement === nextInput, open: picker.isOpen }
+      }
+      finally { picker.destroy(); host.remove(); nextInput.remove() }
+    }, notify)
+    assert.deepEqual(result, { nextFocused: true, open: false })
+  })
+}
+
+test('clearing from the trigger control leaves keyboard focus on the calendar trigger', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, { value: new Date(2026, 9, 9), clearable: true })
+    try {
+      const clear = host.querySelector('.sdp-datepicker__clear')
+      clear.focus()
+      clear.click()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      return { triggerFocused: document.activeElement === host.querySelector('.sdp-datepicker__trigger'), value: picker.value }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { triggerFocused: true, value: null })
+})
+
+test('range and multiple calendars expose their multi-selection semantics', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    return ['single', 'range', 'multiple'].map(mode => {
+      const host = document.createElement('div')
+      document.body.append(host)
+      const picker = new CalendarDatePicker(host, { inline: true, mode })
+      try { return { mode, multiple: host.querySelector('[role="grid"]').getAttribute('aria-multiselectable') } }
+      finally { picker.destroy(); host.remove() }
+    })
+  })
+  assert.deepEqual(result, [
+    { mode: 'single', multiple: 'false' },
+    { mode: 'range', multiple: 'true' },
+    { mode: 'multiple', multiple: 'true' },
+  ])
+})
+
+test('the calendar trigger accessible name includes its current displayed value', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      value: new Date(2026, 9, 9), pickerLabel: 'Delivery date',
+      formatValue: value => value ? `Day ${value.getDate()}` : '',
+    })
+    try {
+      const label = host.querySelector('.sdp-datepicker__trigger').getAttribute('aria-label')
+      return { purpose: label?.includes('Delivery date'), value: label?.includes('Day 9') }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { purpose: true, value: true })
+})
+
+test('destroying during popup rendering does not attach global listeners afterward', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const subscriptions = new Map()
+    const restores = []
+    for (const target of [document, window]) {
+      const add = target.addEventListener
+      const remove = target.removeEventListener
+      const listeners = new Map()
+      subscriptions.set(target, listeners)
+      target.addEventListener = function (type, listener, options) {
+        const entries = listeners.get(type) ?? new Set()
+        entries.add(listener)
+        listeners.set(type, entries)
+        return add.call(this, type, listener, options)
+      }
+      target.removeEventListener = function (type, listener, options) {
+        listeners.get(type)?.delete(listener)
+        return remove.call(this, type, listener, options)
+      }
+      restores.push(() => {
+        target.addEventListener = add
+        target.removeEventListener = remove
+        for (const [type, entries] of listeners) {
+          for (const listener of entries) {
+            remove.call(target, type, listener, true)
+            remove.call(target, type, listener, false)
+          }
+        }
+      })
+    }
+    let dispose = false
+    const picker = new CalendarDatePicker(host, {
+      formatValue() { if (dispose) picker.destroy(); return '' },
+    })
+    try {
+      dispose = true
+      picker.open()
+      const globalListeners = [...subscriptions.values()].reduce((total, listeners) =>
+        total + [...listeners.values()].reduce((count, entries) => count + entries.size, 0), 0)
+      return { globalListeners, mounted: host.childElementCount }
+    }
+    finally { picker.destroy(); restores.forEach(restore => restore()); host.remove() }
+  })
+  assert.deepEqual(result, { globalListeners: 0, mounted: 0 })
+})
+
+test('the calendar announces month changes without announcing every day navigation', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, { inline: true, value: new Date(2026, 9, 9) })
+    const title = host.querySelector('.sdp-calendar__title')
+    let announcements = 0
+    const observer = new MutationObserver(records => { announcements += records.length })
+    observer.observe(title, { childList: true, characterData: true, subtree: true })
+    try {
+      picker.focus()
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      await Promise.resolve()
+      const dayAnnouncements = announcements
+      picker.navigate(1)
+      await Promise.resolve()
+      return {
+        live: title.getAttribute('aria-live'), atomic: title.getAttribute('aria-atomic'),
+        dayAnnouncements, monthAnnouncements: announcements - dayAnnouncements,
+      }
+    }
+    finally { observer.disconnect(); picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { live: 'polite', atomic: 'true', dayAnnouncements: 0, monthAnnouncements: 1 })
+})
+
+test('a failing calendar formatter rejects an update without committing constraints or view options', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9), weekStartsOn: 1, pickerLabel: 'Original label',
+    })
+    try {
+      const previousMarkup = host.innerHTML
+      let rejected = false
+      try {
+        picker.update({
+          minDate: new Date(2026, 9, 15), value: new Date(2026, 9, 16), weekStartsOn: 0,
+          pickerLabel: 'Changed label', formatValue: () => { throw new Error('formatter failed') },
+        })
+      }
+      catch (error) { rejected = error.message === 'formatter failed' }
+      const unchanged = host.innerHTML === previousMarkup
+      const value = picker.value.getDate()
+      const weekStartsOn = picker.snapshot.weekStartsOn
+      let recovered = true
+      try { picker.setValue(new Date(2026, 9, 10)) }
+      catch { recovered = false }
+      return { rejected, unchanged, value, weekStartsOn, recovered }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { rejected: true, unchanged: true, value: 9, weekStartsOn: 1, recovered: true })
+})
+
+test('a failing calendar formatter leaves setValue and its visible month unchanged', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9),
+      formatValue(value) {
+        if (value?.getDate() === 20) throw new Error('unformattable date')
+        return value ? `Day ${value.getDate()}` : ''
+      },
+    })
+    try {
+      const previousMarkup = host.innerHTML
+      let rejected = false
+      try { picker.setValue(new Date(2027, 2, 20)) }
+      catch (error) { rejected = error.message === 'unformattable date' }
+      return { rejected, unchanged: host.innerHTML === previousMarkup, value: picker.value.getDate(), month: picker.snapshot.month }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { rejected: true, unchanged: true, value: 9, month: 10 })
+})
+
+test('a nested setValue wins over a stale calendar formatter update', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, { inline: true, value: new Date(2026, 9, 9) })
+    let nested = false
+    try {
+      picker.update({
+        value: new Date(2026, 9, 15),
+        formatValue(value) {
+          if (!nested) { nested = true; picker.setValue(new Date(2026, 9, 16)) }
+          return value ? `Day ${value.getDate()}` : ''
+        },
+      })
+      return {
+        value: picker.value.getDate(),
+        visibleValue: host.querySelector('.sdp-datepicker__value').textContent.includes('16'),
+      }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { value: 16, visibleValue: true })
+})
+
+test('calendar formatter arguments cannot mutate the selection used by its controls', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      mode: 'multiple', value: [new Date(2026, 9, 9)], clearable: true,
+      formatValue(value) { value.length = 0; return 'Selected dates' },
+    })
+    try { return { values: picker.value.length, clearVisible: !host.querySelector('.sdp-datepicker__clear').hidden } }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { values: 1, clearVisible: true })
+})
+
+for (const action of ['selectToday', 'clear', 'navigate']) {
+  test(`a failing formatter rolls back calendar ${action}`, async () => {
+    const result = await page.evaluate(async action => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      document.body.append(host)
+      let fail = false
+      const notifications = []
+      const picker = new CalendarDatePicker(host, {
+        inline: true, value: new Date(2026, 9, 9), now: () => new Date(2026, 9, 10, 12),
+        formatValue(value) { if (fail) throw new Error('render failed'); return value ? `Day ${value.getDate()}` : '' },
+        onChange() { notifications.push('callback') },
+      })
+      host.addEventListener('date-picker-change', () => notifications.push('event'))
+      try {
+        const markup = host.innerHTML
+        fail = true
+        let rejected = false
+        try { picker[action](1) }
+        catch (error) { rejected = error.message === 'render failed' }
+        return {
+          rejected, value: picker.value?.getDate() ?? null, month: picker.snapshot.month,
+          unchanged: host.innerHTML === markup, notifications,
+        }
+      }
+      finally { picker.destroy(); host.remove() }
+    }, action)
+    assert.deepEqual(result, { rejected: true, value: 9, month: 10, unchanged: true, notifications: [] })
+  })
+}
+
+test('a formatter catching a failed nested update does not cancel a valid outer setValue', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let nested = false
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9),
+      formatValue(value) {
+        if (nested) {
+          try { picker.update({ minDate: new Date(NaN) }) }
+          catch { /* A rejected nested transaction does not supersede this value. */ }
+        }
+        return value ? `Day ${value.getDate()}` : ''
+      },
+    })
+    try {
+      nested = true
+      picker.setValue(new Date(2026, 9, 16))
+      return { value: picker.value.getDate(), text: host.querySelector('.sdp-datepicker__value').textContent }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { value: 16, text: 'Day 16' })
+})
+
+test('setting the same range with a formatter preserves the pending hover preview', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      inline: true, mode: 'range', value: { start: new Date(2026, 9, 15), end: null },
+      formatValue: value => value.start ? `From ${value.start.getDate()}` : '',
+    })
+    try {
+      const target = host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, 18)}"]`)
+      target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      const preview = () => [...host.querySelectorAll('.sdp-calendar__day.is-preview')].map(day => day.textContent)
+      const before = preview()
+      picker.setValue(picker.value)
+      return { before, after: preview() }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { before: ['15', '16', '17', '18'], after: ['15', '16', '17', '18'] })
+})
+
+test('a successful formatted calendar click notifies each change channel exactly once', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const notifications = []
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9),
+      formatValue: value => value ? `Day ${value.getDate()}` : '',
+      onChange(value) { notifications.push(['callback', value.getDate()]) },
+    })
+    host.addEventListener('date-picker-change', event => notifications.push(['event', event.detail.value.getDate()]))
+    try {
+      host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, 16)}"]`).click()
+      return { value: picker.value.getDate(), text: host.querySelector('.sdp-datepicker__value').textContent, notifications }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { value: 16, text: 'Day 16', notifications: [['callback', 16], ['event', 16]] })
+})
+
+test('a no-op navigation inside a formatter does not cancel its outer calendar value', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let nested = false
+    let navigated = null
+    const picker = new CalendarDatePicker(host, {
+      inline: true, value: new Date(2026, 9, 9),
+      formatValue(value) {
+        if (nested) navigated = picker.navigate(0)
+        return value ? `Day ${value.getDate()}` : ''
+      },
+    })
+    try {
+      nested = true
+      picker.setValue(new Date(2026, 9, 16))
+      return { value: picker.value.getDate(), text: host.querySelector('.sdp-datepicker__value').textContent, navigated }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { value: 16, text: 'Day 16', navigated: false })
+})

@@ -200,10 +200,14 @@ Focused wheels use their current listbox option as the input target; direct typi
 npm ci
 npm run typecheck
 npm test
-npm pack --dry-run --ignore-scripts
+npx playwright install chromium firefox webkit
+npm run test:browser
+BROWSER=firefox npm run test:browser
+BROWSER=webkit npm run test:browser
+npm run test:package
 ```
 
-The tests cover value normalization, bounds, minute-step boundary values, month-label modes, direct wheel entry, duplicate change suppression, defensive snapshots, partial DST gaps, pointer interactions and generation-safe wheel motion.
+The tests cover value normalization, bounds, minute-step boundary values, month-label modes, direct wheel entry, duplicate change suppression, defensive snapshots, partial DST gaps, pointer interactions and generation-safe wheel motion. Browser tests start an isolated local demo server automatically and cover lifecycle, callback failures, keyboard focus, range/multiple events and responsive layout. `AUDIT_URL` can target an existing demo server; `BROWSER_EXECUTABLE` can select an installed browser executable. The package check installs an actual tarball in a temporary consumer, checks ESM/SSR imports and CSS, and compiles both DOM-widget types and headless types without the DOM library.
 
 ## Calendar view: single, range and multiple selection
 
@@ -248,6 +252,10 @@ Calendar options: `mode` (`single`, `range`, `multiple`), inclusive `minDate`/`m
 The independent, DOM-free `CalendarSelectionController` is exported from `@shelamkoff/date-picker/core`. It supports the same selection, bounds, range checks and month calculation, with `subscribe()` and defensive snapshots. All modes share calendar civil-date arithmetic; the original wheel controller remains responsible for local times and minute precision.
 
 Calendar `update({ minDate, value })` applies the new constraints and an explicit value atomically: an invalid requested value leaves both the previous value and constraints unchanged. In the headless controller, use `update(options, { value })` for the same transaction. Constraint-only updates can clear previously selected dates if those dates become unavailable; these programmatic changes do not fire the user-facing `onChange` callback. `canSelectToday()` reports whether the Today action is possible under the current bounds, disabled-day predicate, range length, and multiple-selection limit.
+
+Range validation checks every interior civil day for unavailable dates, including dates skipped by timezone transitions. Its cost is linear in the requested span; a custom `disabledDate` callback runs for each checked day. There is no implicit range-length limit. Set `maxRangeDays` when the application needs a specific bound, and keep date predicates and formatters synchronous and inexpensive.
+
+Keyboard navigation skips unavailable dates within a 366-day search window. If an application disables a longer consecutive interval, use the month navigation buttons to reach later dates; keyboard search does not synchronously scan an unlimited interval.
 
 The calendar uses locale-native numerals for day, year and ISO week labels, and chooses non-ambiguous compact weekday names where possible. Inline calendars shrink with their containers; for mobile popovers, the actions remain reachable and the time-wheel columns fit in the available width. At 320px, a seven-day week including optional week numbers fits at normal text size. When root text is enlarged to 200%, the calendar keeps legible cells and scrolls the two-dimensional date grid horizontally inside the widget, without scrolling the entire document. This is a text-size test, not a claim of full browser-zoom or WCAG conformance. Full-date accessibility labels use the Gregorian calendar even for locales whose default calendar differs. `destroy()` removes event listeners so previously retained DOM references no longer operate a destroyed widget.
 

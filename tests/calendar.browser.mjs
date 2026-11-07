@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
-import { chromium } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { launchTestBrowser } from './browser-support.mjs'
 
-const browser = await chromium.launch()
+const { browser, url } = await launchTestBrowser()
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, timezoneId: 'UTC' })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto(process.env.AUDIT_URL ?? 'http://127.0.0.1:4173/index.html', { waitUntil: 'networkidle' })
+  await page.goto(url, { waitUntil: 'networkidle' })
+  // These fixtures live below the demo. Keep its document scrolling immediate
+  // so focus/locator scrolling cannot move a date away from the mouse after
+  // hover() completes. Widget scrolling and animation styles stay unchanged.
+  await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto' })
 
   await page.evaluate(async () => {
     const { CalendarDatePicker, createDatePickerWidget } = await import('./dist/index.js')
@@ -89,7 +94,11 @@ try {
   }), { start: 12, end: null }, 'first range click commits a partial range')
   assert.equal(await rangePopover.isVisible(), true, 'start of range must keep the calendar open')
   await day('cal-range-regression', 18).hover()
-  assert.equal(await day('cal-range-regression', 15).evaluate(element => element.classList.contains('is-preview')), true, 'hover previews the range')
+  // Wait for the actual inclusive preview instead of assuming that one
+  // successful pointer action already proves the whole range is highlighted.
+  await expect.poll(() => page.locator('#cal-range-regression .sdp-calendar__day.is-preview').allTextContents(), {
+    message: 'hover previews the complete pending range',
+  }).toEqual(['12', '13', '14', '15', '16', '17', '18'])
   await day('cal-range-regression', 18).click()
   assert.equal(await rangePopover.isVisible(), false, 'completed range closes the popover')
   assert.deepEqual(await page.evaluate(() => window.__calendarRange.changes), [

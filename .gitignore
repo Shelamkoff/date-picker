@@ -3,3 +3,4 @@ dist/
 _site/
 *.tgz
 .DS_Store
+layout-audit/

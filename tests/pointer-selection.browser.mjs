@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
-import { chromium, firefox, webkit } from '@playwright/test'
+import { launchTestBrowser } from './browser-support.mjs'
 
 const browserName = process.env.BROWSER ?? 'chromium'
-const browserType = { chromium, firefox, webkit }[browserName]
-if (!browserType) throw new Error(`Unsupported browser: ${browserName}`)
-
-const browser = await browserType.launch()
+const { browser, url } = await launchTestBrowser()
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 const errors = []
 page.on('pageerror', error => errors.push(`pageerror: ${error.stack ?? error.message}`))
@@ -16,7 +13,7 @@ page.on('requestfailed', request => {
   errors.push(`requestfailed: ${request.url()} — ${request.failure()?.errorText ?? 'unknown'}`)
 })
 
-await page.goto(process.env.AUDIT_URL ?? 'http://127.0.0.1:4173/index.html', { waitUntil: 'networkidle' })
+await page.goto(url, { waitUntil: 'networkidle' })
 await page.evaluate(async () => {
   const { DatePicker } = await import('./dist/index.js')
   const host = document.createElement('div')

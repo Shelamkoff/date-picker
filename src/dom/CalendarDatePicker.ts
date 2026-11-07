@@ -12,7 +12,7 @@ import {
   type CalendarMonth,
   type CalendarDay,
 } from '../core/calendar-selection.js'
-import { dayInterval, isValidDate } from '../core/calendar.js'
+import { cloneDate, dayInterval, isValidDate } from '../core/calendar.js'
 import { createMonthFormatter, createNumberFormatter, formatDatePickerValue } from '../core/format.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 
@@ -55,6 +55,42 @@ interface ViewOptions {
   readonly nextMonthLabel: string
   readonly formatValue: ((value: CalendarSelectionValue, mode: CalendarSelectionMode) => string) | null
   readonly onChange: ((value: CalendarSelectionValue, reason: CalendarChangeReason) => void) | null
+}
+
+interface PreparedRender {
+  readonly open: boolean
+  readonly value: CalendarSelectionValue
+  readonly formatted: string
+  readonly todayDisabled: boolean
+  readonly month: CalendarMonth | null
+}
+
+const SELECTION_OPTION_KEYS = [
+  'mode', 'minDate', 'maxDate', 'disabledDate', 'maxSelections', 'minRangeDays',
+  'maxRangeDays', 'weekStartsOn', 'fixedWeeks', 'now',
+] as const
+
+function mergeSelectionOptions(previous: CalendarSelectionOptions, patch: CalendarSelectionOptions): CalendarSelectionOptions {
+  const result: Record<string, unknown> = {}
+  for (const key of SELECTION_OPTION_KEYS) {
+    const value = patch[key] === undefined ? previous[key] : patch[key]
+    if (value === undefined) continue
+    result[key] = (key === 'minDate' || key === 'maxDate') && isValidDate(value) ? cloneDate(value) : value
+  }
+  return result
+}
+
+function sameSelection(left: CalendarSelectionValue, right: CalendarSelectionValue, mode: CalendarSelectionMode): boolean {
+  const sameDate = (a: Date | null, b: Date | null): boolean => a === null ? b === null : b !== null && a.getTime() === b.getTime()
+  if (mode === 'single') return sameDate(left as Date | null, right as Date | null)
+  if (mode === 'multiple') {
+    const a = left as readonly Date[]
+    const b = right as readonly Date[]
+    return a.length === b.length && a.every((date, index) => date.getTime() === b[index]?.getTime())
+  }
+  const a = left as CalendarRange
+  const b = right as CalendarRange
+  return sameDate(a.start, b.start) && sameDate(a.end, b.end)
 }
 
 function resolveView(options: CalendarDatePickerOptions, previous?: ViewOptions): ViewOptions {
@@ -118,6 +154,7 @@ export class CalendarDatePicker {
   readonly host: HTMLElement
   readonly element: HTMLDivElement
   #model: CalendarSelectionController
+  #selectionOptions: CalendarSelectionOptions
   #view: ViewOptions
   #document: Document
   #control: HTMLDivElement
@@ -136,12 +173,15 @@ export class CalendarDatePicker {
   #open = false
   #destroyed = false
   #focusedDay: number | null = null
+  #hoverDate: Date | null = null
   #positionFrame: number | null = null
   #listening = false
   #replacingGrid = false
   #internalPointerId: number | null = null
   #id: string
   #explicitWeekStart: boolean
+  #mutationRevision = 0
+  #lastRender: PreparedRender | undefined
   static readonly #idKey = Symbol.for('@shelamkoff/date-picker/calendar-instance-id')
 
   constructor(host: HTMLElement, options: CalendarDatePickerOptions = {}) {
@@ -151,9 +191,10 @@ export class CalendarDatePicker {
     this.#document = document
     this.#view = resolveView(options)
     this.#explicitWeekStart = options.weekStartsOn !== undefined
-    this.#model = new CalendarSelectionController({
+    this.#selectionOptions = mergeSelectionOptions({}, {
       ...options, weekStartsOn: options.weekStartsOn ?? localeWeekStartsOn(this.#view.locale),
-    }, options.value)
+    })
+    this.#model = new CalendarSelectionController(this.#selectionOptions, options.value)
     const registry = document as Document & { [key: symbol]: number | undefined }
     const lastId = registry[CalendarDatePicker.#idKey] ?? 0
     const nextId = Number.isSafeInteger(lastId) && lastId >= 0 ? lastId + 1 : 1
@@ -197,6 +238,8 @@ export class CalendarDatePicker {
     this.#header = create('div', 'sdp-calendar__header')
     this.#previous = button('sdp-calendar__nav', '‹')
     this.#monthTitle = create('span', 'sdp-calendar__title')
+    this.#monthTitle.setAttribute('aria-live', 'polite')
+    this.#monthTitle.setAttribute('aria-atomic', 'true')
     this.#next = button('sdp-calendar__nav', '›')
     this.#previous.addEventListener('click', this.#onPreviousClick)
     this.#next.addEventListener('click', this.#onNextClick)
@@ -205,6 +248,8 @@ export class CalendarDatePicker {
 
     this.#grid = create('div', 'sdp-calendar__grid')
     this.#grid.setAttribute('role', 'grid')
+    this.#grid.setAttribute('aria-multiselectable', String(this.mode !== 'single'))
+    this.#grid.tabIndex = -1
     this.#grid.addEventListener('click', this.#onGridClick)
     this.#grid.addEventListener('keydown', this.#onGridKeydown)
     this.#grid.addEventListener('pointerover', this.#onGridPointerOver)
@@ -231,93 +276,135 @@ export class CalendarDatePicker {
   get mode(): CalendarSelectionMode { return this.#model.mode }
   get value(): CalendarSelectionValue { return this.#model.value }
   set value(value: CalendarSelectionValue) { this.setValue(value) }
-  get isOpen(): boolean { return this.#view.inline || this.#open }
+  get isOpen(): boolean { return !this.#destroyed && (this.#view.inline || this.#open) }
   get snapshot(): CalendarMonth { return this.#model.getMonth() }
 
   setValue(value: CalendarSelectionValue): void {
     this.#assertAlive()
-    this.#model.setValue(value)
-    this.#focusedDay = null
-    this.#render()
+    this.#mutate(revision => {
+      const previous = this.#model.value
+      let prepared: PreparedRender | undefined
+      if (this.#view.formatValue) {
+        const candidate = this.#prepareModel(this.#selectionOptions, { value })
+        // A no-op replacement preserves both the viewed month and the pending
+        // range preview. Validation still happens before reusing the model.
+        const next = sameSelection(previous, candidate.value, this.mode) ? this.#model : candidate
+        prepared = this.#prepareRender(next)
+        if (this.#destroyed || revision !== this.#mutationRevision) return
+        this.#model = next
+      }
+      else this.#model.setValue(value)
+      if (this.#destroyed || revision !== this.#mutationRevision) return
+      if (!sameSelection(previous, this.#model.value, this.mode)) this.#hoverDate = null
+      this.#focusedDay = null
+      this.#render(prepared, revision)
+    })
   }
 
   update(options: Partial<CalendarDatePickerOptions>): void {
     this.#assertAlive()
-    const nextView = resolveView(options, this.#view)
-    if (nextView.inline !== this.#view.inline) throw new RangeError('inline cannot be changed after construction')
-    const selectionOptions: CalendarSelectionOptions = { ...options,
-      ...(options.locale !== undefined && options.weekStartsOn === undefined && !this.#explicitWeekStart
-        ? { weekStartsOn: localeWeekStartsOn(nextView.locale) } : {}),
-    }
-    if (Object.prototype.hasOwnProperty.call(options, 'value') && options.value !== undefined) {
-      this.#model.update(selectionOptions, { value: options.value })
-    }
-    else {
-      this.#model.update(selectionOptions)
-    }
-    if (options.weekStartsOn !== undefined) this.#explicitWeekStart = true
-    this.#view = nextView
-    if (nextView.disabled && this.#open) this.close()
-    this.#render()
+    this.#mutate(revision => {
+      const nextView = resolveView(options, this.#view)
+      if (nextView.inline !== this.#view.inline) throw new RangeError('inline cannot be changed after construction')
+      const selectionOptions: CalendarSelectionOptions = { ...options,
+        ...(options.locale !== undefined && options.weekStartsOn === undefined && !this.#explicitWeekStart
+          ? { weekStartsOn: localeWeekStartsOn(nextView.locale) } : {}),
+      }
+      const nextSelectionOptions = mergeSelectionOptions(this.#selectionOptions, selectionOptions)
+      const state = Object.prototype.hasOwnProperty.call(options, 'value') && options.value !== undefined
+        ? { value: options.value } : undefined
+      let prepared: PreparedRender | undefined
+      if (nextView.formatValue) {
+        const candidate = this.#prepareModel(nextSelectionOptions, state)
+        prepared = this.#prepareRender(candidate, nextView, nextView.inline || (this.#open && !nextView.disabled))
+        if (this.#destroyed || revision !== this.#mutationRevision) return
+        this.#model = candidate
+      }
+      else this.#model.update(selectionOptions, state)
+      if (this.#destroyed || revision !== this.#mutationRevision) return
+      this.#selectionOptions = nextSelectionOptions
+      this.#hoverDate = null
+      if (options.weekStartsOn !== undefined) this.#explicitWeekStart = true
+      this.#view = nextView
+      if (nextView.disabled && this.#open) {
+        this.#open = false
+        this.#hover(null)
+        this.#detachListeners()
+        this.#popover.style.removeProperty('max-height')
+      }
+      this.#render(prepared, revision)
+    })
   }
 
   open(): void {
     this.#assertAlive()
     if (this.#view.disabled || this.#view.inline || this.#open) return
-    this.#open = true
-    this.#focusedDay = null
-    try {
-      this.#render()
-      this.#attachListeners()
-      this.#queuePosition()
-    }
-    catch (error) {
-      // The first grid render invokes user-provided callbacks. A failure
-      // must never leave an open-looking dialog without working listeners.
-      this.#open = false
-      this.#detachListeners()
-      this.#popover.hidden = true
-      this.#trigger.setAttribute('aria-expanded', 'false')
-      throw error
-    }
-    queueMicrotask(() => { if (!this.#destroyed && this.#open) this.#focusInitial() })
+    this.#mutate(revision => {
+      this.#open = true
+      this.#focusedDay = null
+      try {
+        if (!this.#render(undefined, revision)) return
+        if (this.#destroyed || !this.#open) return
+        this.#attachListeners()
+        this.#queuePosition()
+      }
+      catch (error) {
+        // The first grid render invokes user-provided callbacks. A failure
+        // must never leave an open-looking dialog without working listeners.
+        if (!this.#destroyed && revision === this.#mutationRevision) {
+          this.#open = false
+          this.#detachListeners()
+          this.#popover.hidden = true
+          this.#trigger.setAttribute('aria-expanded', 'false')
+        }
+        throw error
+      }
+      queueMicrotask(() => { if (!this.#destroyed && this.#open) this.#focusInitial() })
+    })
   }
   close(): void {
     if (this.#destroyed || this.#view.inline || !this.#open) return
-    this.#open = false
-    this.#model.hover(null)
-    this.#detachListeners()
-    this.#popover.style.removeProperty('max-height')
-    this.#render()
+    this.#mutate(revision => {
+      this.#open = false
+      this.#hover(null)
+      this.#detachListeners()
+      this.#popover.style.removeProperty('max-height')
+      this.#render(this.#lastRender ? { ...this.#lastRender, open: false, month: null } : undefined, revision)
+    })
   }
   toggle(): void { this.isOpen ? this.close() : this.open() }
-  focus(): void { this.#assertAlive(); (this.#view.inline ? this.#firstFocusableDay() ?? this.#previous : this.#trigger).focus() }
+  focus(): void { this.#assertAlive(); (this.#view.inline ? this.#calendarFocusTarget() : this.#trigger).focus() }
   navigate(months: number): boolean {
     this.#assertAlive()
     if (this.#view.disabled) return false
-    if (!this.#model.navigate(months)) return false
-    this.#focusedDay = null
-    this.#render()
-    return true
+    return this.#applyModelAction(model => model.navigate(months), { focusedDay: null })
   }
   clear(): void {
     this.#assertAlive()
-    if (this.#view.disabled || this.#view.readOnly) return
-    if (!this.#model.clear()) return
-    this.#render()
+    if (this.#view.disabled || this.#view.readOnly || !hasSelection(this.#model.value, this.mode)) return
+    const active = this.#activeElement()
+    const restoreFocus = active === this.#clear || active === this.#footerClear
+    if (!this.#applyModelAction(model => { model.clear(); return true }, { clearHover: true })) return
     this.#publishChange('clear')
+    if (restoreFocus && !this.#destroyed && !this.#view.disabled) {
+      const focused = this.#activeElement()
+      if (!focused || focused === active || focused === this.#document.body || focused === this.#document.documentElement) {
+        ;(this.isOpen ? this.#calendarFocusTarget() : this.#trigger).focus()
+      }
+    }
   }
   selectToday(): void {
     this.#assertAlive()
     if (this.#view.disabled || this.#view.readOnly) return
-    if (!this.#model.selectToday()) return
-    this.#render()
+    if (!this.#applyModelAction(model => model.selectToday(), { clearHover: true })) return
     this.#publishChange('today')
     this.#closeAfterSelection()
   }
   destroy(): void {
     if (this.#destroyed) return
+    this.#mutationRevision += 1
     this.#destroyed = true
+    this.#open = false
     this.#detachListeners()
     this.element.removeEventListener('keydown', this.#onRootKeydown, true)
     this.element.removeEventListener('focusout', this.#onFocusOut)
@@ -338,21 +425,30 @@ export class CalendarDatePicker {
 
   #assertAlive(): void { if (this.#destroyed) throw new Error('CalendarDatePicker has been destroyed') }
   #publishChange(reason: CalendarChangeReason): void {
+    // Both notification channels describe the same completed action. Keep a
+    // separate copy for the DOM event because onChange may edit its argument
+    // or synchronously replace the widget's value.
     const value = this.#model.value
+    const eventValue = this.#model.value
     this.#view.onChange?.(value, reason)
     const EventConstructor = this.#document.defaultView?.CustomEvent ?? globalThis.CustomEvent
     if (EventConstructor) {
       this.host.dispatchEvent(new EventConstructor('date-picker-change', {
         bubbles: true, composed: true,
-        detail: { value: this.#model.value, reason, mode: this.mode },
+        detail: { value: eventValue, reason, mode: this.mode },
       }))
     }
   }
   #closeAfterSelection(): void {
+    if (this.#destroyed) return
     const shouldClose = this.#view.closeOnSelect ?? (this.mode !== 'multiple')
     if (shouldClose && !this.#model.isRangePending && !this.#view.inline) {
+      const active = this.#activeElement()
+      const restoreFocus = active !== null && this.element.contains(active)
       this.close()
-      this.#trigger.focus()
+      // Integrations often focus the next form field in their change callback.
+      // Restore the trigger only while focus still belongs to this widget.
+      if (restoreFocus && !this.#view.disabled) this.#trigger.focus()
     }
   }
 
@@ -368,9 +464,7 @@ export class CalendarDatePicker {
     if (!button || button.disabled) return
     const day = Number(button.dataset.dayOrdinal)
     const selected = civilOrdinalToDate(day)
-    if (!selected || !this.#model.select(selected)) return
-    this.#focusedDay = day
-    this.#render()
+    if (!selected || !this.#applyModelAction(model => model.select(selected), { focusedDay: day, clearHover: true })) return
     this.#publishChange('select')
     this.#closeAfterSelection()
   }
@@ -385,11 +479,11 @@ export class CalendarDatePicker {
     if (!button || button.disabled) return
     const ordinal = Number(button.dataset.dayOrdinal)
     const date = civilOrdinalToDate(ordinal)
-    if (date) { this.#model.hover(date); this.#refreshRangePreview() }
+    if (date) { this.#hover(date); this.#refreshRangePreview() }
   }
   #onGridPointerLeave = (): void => {
     if (!this.#model.isRangePending) return
-    this.#model.hover(null)
+    this.#hover(null)
     this.#refreshRangePreview()
   }
   // Update only visual state while hovering. Replacing the DOM grid during
@@ -412,7 +506,7 @@ export class CalendarDatePicker {
         sibling.tabIndex = sibling === button ? 0 : -1
       }
       if (!this.#view.readOnly && !this.#view.disabled && this.#model.isRangePending) {
-        this.#model.hover(civilOrdinalToDate(this.#focusedDay))
+        this.#hover(civilOrdinalToDate(this.#focusedDay))
         this.#refreshRangePreview()
       }
     }
@@ -424,7 +518,7 @@ export class CalendarDatePicker {
       const root = this.#grid.getRootNode() as Document | ShadowRoot
       const active = root.activeElement ?? this.#document.activeElement
       if (active && this.#grid.contains(active)) return
-      this.#model.hover(null)
+      this.#hover(null)
       this.#refreshRangePreview()
     })
   }
@@ -485,17 +579,21 @@ export class CalendarDatePicker {
   }
 
   #focusNearest(from: number, direction: number): void {
-    for (let offset = 0; offset < 366; offset += 1) {
-      const index = from + offset * direction
-      const { year, month } = civilDayParts(index)
-      const date = civilOrdinalToDate(index)
-      if (!date || !this.#model.isSelectable(date)) continue
-      if (!this.#model.setMonth(year, month) && (this.#model.year !== year || this.#model.month !== month)) continue
-      this.#focusedDay = index
-      this.#render()
-      this.#dayByOrdinal(index)?.focus()
-      return
-    }
+    this.#mutate(revision => {
+      for (let offset = 0; offset < 366; offset += 1) {
+        const index = from + offset * direction
+        const { year, month } = civilDayParts(index)
+        const date = civilOrdinalToDate(index)
+        if (!date || !this.#model.isSelectable(date)) continue
+        if (this.#destroyed || revision !== this.#mutationRevision) return
+        const rendered = this.#applyModelAction(model =>
+          model.setMonth(year, month) || (model.year === year && model.month === month),
+        { focusedDay: index })
+        if (!rendered) return
+        this.#dayByOrdinal(index)?.focus()
+        return
+      }
+    })
   }
   #dayByOrdinal(ordinal: number): HTMLButtonElement | null {
     return this.#grid.querySelector<HTMLButtonElement>(`[data-day-ordinal="${ordinal}"]`)
@@ -508,6 +606,14 @@ export class CalendarDatePicker {
     return this.#grid.querySelector<HTMLButtonElement>('[data-day-ordinal]:not(:disabled):not(.is-outside)')
       ?? this.#grid.querySelector<HTMLButtonElement>('[data-day-ordinal]:not(:disabled)')
   }
+  #activeElement(): Element | null {
+    const root = this.element.getRootNode() as Document | ShadowRoot
+    return root.activeElement ?? this.#document.activeElement
+  }
+  #calendarFocusTarget(): HTMLElement {
+    return this.#firstFocusableDay()
+      ?? (!this.#previous.disabled ? this.#previous : !this.#next.disabled ? this.#next : this.#grid)
+  }
   #focusInitial(): void {
     const value = this.#model.value
     let date: Date | null = null
@@ -515,24 +621,83 @@ export class CalendarDatePicker {
     else if (this.mode === 'range') date = (value as CalendarRange).start
     else if (this.mode === 'multiple') date = (value as Date[])[0] ?? null
     const button = date ? this.#dayByOrdinal(civilDayNumber(date.getFullYear(), date.getMonth() + 1, date.getDate())) : null
-    ;(button && !button.disabled ? button : this.#firstFocusableDay() ?? this.#next).focus()
+    ;(button && !button.disabled ? button : this.#calendarFocusTarget()).focus()
   }
 
-  #render(): void {
+  #mutate<T>(action: (revision: number) => T): T {
+    const previousRevision = this.#mutationRevision
+    const revision = ++this.#mutationRevision
+    try { return action(revision) }
+    catch (error) {
+      // A formatter may catch an invalid nested update. Only a completed
+      // nested mutation supersedes the operation that invoked the formatter.
+      if (this.#mutationRevision === revision) this.#mutationRevision = previousRevision
+      throw error
+    }
+  }
+
+  #hover(date: Date | null): void {
+    this.#model.hover(date)
+    this.#hoverDate = date ? cloneDate(date) : null
+  }
+
+  #applyModelAction(
+    action: (model: CalendarSelectionController) => boolean,
+    options: { readonly focusedDay?: number | null; readonly clearHover?: boolean } = {},
+  ): boolean {
+    const previousRevision = this.#mutationRevision
+    return this.#mutate(revision => {
+      const model = this.#view.formatValue ? this.#prepareModel(this.#selectionOptions) : this.#model
+      if (model !== this.#model && this.#hoverDate) model.hover(this.#hoverDate)
+      if (this.#destroyed || revision !== this.#mutationRevision) return false
+      if (!action(model)) {
+        if (revision === this.#mutationRevision) this.#mutationRevision = previousRevision
+        return false
+      }
+      const prepared = this.#prepareRender(model)
+      if (this.#destroyed || revision !== this.#mutationRevision) return false
+      this.#model = model
+      if (options.clearHover) this.#hoverDate = null
+      if (options.focusedDay !== undefined) this.#focusedDay = options.focusedDay
+      return this.#render(prepared, revision)
+    })
+  }
+
+  #prepareModel(options: CalendarSelectionOptions, state?: { readonly value: CalendarSelectionValue }): CalendarSelectionController {
+    // This widget owns its model. Stage configuration without replaying old
+    // option callbacks: update({ disabledDate: null }) must be able to recover
+    // from a predicate which has started throwing. User callbacks run only
+    // after the candidate has the proposed options and value.
+    const candidate = new CalendarSelectionController({ mode: this.mode, now: () => new Date(0) }, this.#model.value)
+    candidate.setMonth(this.#model.year, this.#model.month)
+    candidate.update({ ...options, now: options.now ?? null }, state)
+    return candidate
+  }
+
+  #prepareRender(model = this.#model, view = this.#view, open = this.isOpen): PreparedRender {
+    const value = model.value
+    const formatted = view.formatValue?.(model.value, model.mode) ?? formatDisplay(value, model.mode, view.locale)
+    const todayDisabled = view.disabled || view.readOnly || !model.canSelectToday()
+    const month = open ? model.getMonth() : null
+    return { value, formatted, open, todayDisabled, month }
+  }
+
+  #render(prepared?: PreparedRender, revision = this.#mutationRevision): boolean {
+    const ready = prepared ?? this.#prepareRender()
+    if (this.#destroyed || revision !== this.#mutationRevision) return false
+    const { value, formatted, open, todayDisabled, month } = ready
     this.element.classList.toggle('is-disabled', this.#view.disabled)
     this.element.classList.toggle('sdp-datepicker--inline', this.#view.inline)
     this.#control.hidden = this.#view.inline
     this.#trigger.disabled = this.#view.disabled
-    this.#trigger.setAttribute('aria-expanded', String(this.isOpen))
-    this.#trigger.setAttribute('aria-label', this.#view.pickerLabel)
-    const value = this.#model.value
-    const formatted = this.#view.formatValue?.(value, this.mode) ?? formatDisplay(value, this.mode, this.#view.locale)
+    this.#trigger.setAttribute('aria-expanded', String(open))
+    this.#trigger.setAttribute('aria-label', formatted ? `${this.#view.pickerLabel}: ${formatted}` : this.#view.pickerLabel)
     this.#valueText.textContent = formatted || this.#view.placeholder
     this.#valueText.classList.toggle('is-placeholder', !formatted)
     this.#clear.hidden = !(this.#view.clearable && hasSelection(value, this.mode))
     this.#clear.disabled = this.#view.disabled || this.#view.readOnly
     this.#clear.setAttribute('aria-label', this.#view.clearLabel)
-    this.#popover.hidden = !this.isOpen
+    this.#popover.hidden = !open
     this.#popover.setAttribute('aria-label', this.#view.pickerLabel)
     this.#previous.setAttribute('aria-label', this.#view.previousMonthLabel)
     this.#next.setAttribute('aria-label', this.#view.nextMonthLabel)
@@ -540,22 +705,25 @@ export class CalendarDatePicker {
     this.#next.disabled = this.#view.disabled || !this.#model.canNavigate(1)
     this.#today.textContent = this.#view.todayLabel
     this.#today.hidden = !this.#view.showToday
-    this.#today.disabled = this.#view.disabled || this.#view.readOnly || !this.#model.canSelectToday()
+    this.#today.disabled = todayDisabled
     this.#footer.hidden = !this.#view.showToday && !this.#view.clearable
     this.#footerClear.textContent = this.#view.clearLabel
     this.#footerClear.hidden = !this.#view.clearable
     this.#footerClear.disabled = this.#view.disabled || this.#view.readOnly || !hasSelection(value, this.mode)
-    if (this.isOpen) this.#renderGrid()
-    if (this.#open) this.#queuePosition()
-    else this.#popover.style.removeProperty('transform')
+    if (month) this.#renderGrid(month)
+    if (this.#destroyed || revision !== this.#mutationRevision) return false
+    if (this.#open) { this.#attachListeners(); this.#queuePosition() }
+    else { this.#detachListeners(); this.#popover.style.removeProperty('transform') }
+    this.#lastRender = ready
+    return true
   }
 
-  #renderGrid(): void {
-    const month = this.#model.getMonth()
+  #renderGrid(month: CalendarMonth): void {
     this.#grid.classList.toggle('has-week-numbers', this.#view.showWeekNumbers)
     const monthName = createMonthFormatter(this.#view.locale, 'long')(month.month)
     const numberLabel = createNumberFormatter(this.#view.locale, 1, false)
-    this.#monthTitle.textContent = `${monthName} ${numberLabel(month.year)}`
+    const title = `${monthName} ${numberLabel(month.year)}`
+    if (this.#monthTitle.textContent !== title) this.#monthTitle.textContent = title
     this.#grid.setAttribute('aria-label', `${monthName} ${month.year}`)
     if (this.#focusedDay === null || !month.days.some(day =>
       !day.disabled && civilDayNumber(day.year, day.month, day.day) === this.#focusedDay
@@ -634,7 +802,11 @@ export class CalendarDatePicker {
     this.#replacingGrid = true
     try {
       this.#grid.replaceChildren(fragment)
-      if (restoreFocus && activeOrdinal !== null) this.#dayByOrdinal(activeOrdinal)?.focus({ preventScroll: true })
+      if (restoreFocus && activeOrdinal !== null) {
+        const previous = this.#dayByOrdinal(activeOrdinal)
+        const target = previous && !previous.disabled ? previous : this.#calendarFocusTarget()
+        target.focus({ preventScroll: true })
+      }
     }
     finally { this.#replacingGrid = false }
   }
@@ -685,7 +857,7 @@ export class CalendarDatePicker {
   }
   #handleViewport = (): void => this.#queuePosition()
   #attachListeners(): void {
-    if (this.#listening) return
+    if (this.#listening || this.#destroyed) return
     this.#document.addEventListener('pointerdown', this.#handleOutsidePointer, true)
     this.#document.addEventListener('pointerup', this.#handleInternalPointerEnd, true)
     this.#document.addEventListener('pointercancel', this.#handleInternalPointerEnd, true)
@@ -711,13 +883,13 @@ export class CalendarDatePicker {
     }
   }
   #queuePosition(): void {
-    if (!this.#open || this.#positionFrame !== null) return
+    if (this.#destroyed || !this.#open || this.#positionFrame !== null) return
     const window = this.#document.defaultView
     if (!window) return
     this.#positionFrame = window.requestAnimationFrame(() => { this.#positionFrame = null; this.#position() })
   }
   #position(): void {
-    if (!this.#open) return
+    if (this.#destroyed || !this.#open) return
     const window = this.#document.defaultView
     if (!window) return
     this.#popover.style.removeProperty('top')

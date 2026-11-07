@@ -40,15 +40,18 @@ jobs:
         run: npm test
 
       - name: Validate package contents
-        run: npm pack --dry-run --ignore-scripts
+        run: node tests/package-smoke.mjs
 
-  pointer-interactions:
-    name: Pointer interactions (Chromium)
+  browser-interactions:
+    name: Browser interactions (${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     env:
-      BROWSER: chromium
-      AUDIT_URL: http://127.0.0.1:4173/index.html
+      BROWSER: ${{ matrix.browser }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -62,40 +65,17 @@ jobs:
       - name: Install library dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Install pinned browser test runner
-        run: npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.62.1
+      - name: Install browser
+        run: npx playwright install --with-deps ${{ matrix.browser }}
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Build library
-        run: npm run build
-
-      - name: Start demo server
-        run: |
-          python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/date-picker-http.log 2>&1 &
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:4173/index.html >/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          cat /tmp/date-picker-http.log
-          exit 1
-
-      - name: Test pointer and calendar interactions
-        run: |
-          node tests/pointer-selection.browser.mjs
-          node tests/calendar.browser.mjs
-
-      - name: Check responsive layout and capture screenshots
-        run: node tests/layout.browser.mjs
+      - name: Test interactions, lifecycle and responsive layout
+        run: npm run test:browser
 
       - name: Upload visual audit captures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: responsive-layout-captures
+          name: responsive-layout-captures-${{ matrix.browser }}
           path: layout-audit/
           if-no-files-found: ignore
           retention-days: 3

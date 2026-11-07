@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
-import { chromium } from '@playwright/test'
+import { launchTestBrowser } from './browser-support.mjs'
 
 // Visual regression probe for the real demo and its bundled CSS.
 // Screenshots are uploaded as CI artifacts, not committed to the repository.
-const browser = await chromium.launch()
-const output = 'layout-audit'
+const { browser, url } = await launchTestBrowser()
+const output = `layout-audit/${process.env.BROWSER ?? 'chromium'}`
 mkdirSync(output, { recursive: true })
 const failures = []
 const metrics = []
@@ -14,7 +14,7 @@ try {
   page.on('pageerror', error => failures.push('JavaScript: ' + error.message))
   for (const width of [320, 375, 768, 900, 1280]) {
     await page.setViewportSize({ width, height: width <= 375 ? 640 : 850 })
-    await page.goto(process.env.AUDIT_URL ?? 'http://127.0.0.1:4173/index.html', { waitUntil: 'networkidle' })
+    await page.goto(url, { waitUntil: 'networkidle' })
     for (const theme of ['dark', 'light']) {
       if (theme === 'light') {
         const toggle = page.locator('#theme-toggle')
@@ -139,7 +139,7 @@ try {
   // Arabic right-to-left calendar: verify that its popover stays within the
   // viewport and weekday/number labels remain distinct and readable.
   await page.setViewportSize({ width: 375, height: 720 })
-  await page.goto(process.env.AUDIT_URL ?? 'http://127.0.0.1:4173/index.html', { waitUntil: 'networkidle' })
+  await page.goto(url, { waitUntil: 'networkidle' })
   await page.evaluate(async () => {
     const { CalendarDatePicker } = await import('./dist/index.js')
     const host = document.createElement('div')
@@ -187,7 +187,42 @@ try {
   // Increased root text size (text zoom) should preserve a usable month grid
   // without widening the document or clipping its title/navigation.
   await page.setViewportSize({ width: 320, height: 750 })
-  await page.goto(process.env.AUDIT_URL ?? 'http://127.0.0.1:4173/index.html', { waitUntil: 'networkidle' })
+  await page.clock.setFixedTime(new Date('2026-11-07T12:00:00Z'))
+  await page.goto(url, { waitUntil: 'networkidle' })
+  // Unconstrained inline-block hosts must retain their content's intrinsic
+  // width; responsive header layout must not collapse the whole widget.
+  const intrinsic = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const records = []
+    for (const inline of [false, true]) {
+      const host = document.createElement('div')
+      host.style.display = 'inline-block'
+      document.body.prepend(host)
+      const picker = new CalendarDatePicker(host, {
+        inline, clearable: true, now: () => new Date(2026, 10, 7),
+      })
+      try {
+        const box = picker.element.getBoundingClientRect()
+        const selector = inline
+          ? '.sdp-calendar__header > *, .sdp-calendar__footer > button:not([hidden])'
+          : '.sdp-datepicker__control'
+        const clipped = [...picker.element.querySelectorAll(selector)].some(node => {
+          const rect = node.getBoundingClientRect()
+          return rect.left < box.left - 1 || rect.right > box.right + 1
+            || node.scrollWidth > node.clientWidth + 1
+        })
+        records.push({ inline, width: box.width, clipped })
+      } finally {
+        picker.destroy()
+        host.remove()
+      }
+    }
+    return records
+  })
+  if (intrinsic.some(result => result.width <= 0 || result.clipped)) {
+    failures.push(`Intrinsic calendar host collapsed or clipped: ${JSON.stringify(intrinsic)}`)
+  }
+  metrics.push({ intrinsic })
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
   await page.locator('#cal-inline').check()
   await page.locator('#cal-week').check()
@@ -204,19 +239,33 @@ try {
     grid.scrollLeft = 10000
     const scrollWorks = !hasScrollableWeeks || grid.scrollLeft !== 0
     grid.scrollLeft = 0
+    const controls = [...picker.querySelectorAll('.sdp-calendar__header > *, .sdp-calendar__footer > button:not([hidden])')]
+      .map(control => {
+        const rect = control.getBoundingClientRect()
+        return {
+          text: control.textContent,
+          left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+          clientWidth: control.clientWidth, scrollWidth: control.scrollWidth,
+        }
+      })
+    const clippedControls = controls.filter(control =>
+      control.left < box.left - 1 || control.right > box.right + 1
+      || control.top < box.top - 1 || control.bottom > box.bottom + 1
+      || control.scrollWidth > control.clientWidth + 1)
     return {
       docWidth: document.documentElement.scrollWidth,
       viewportWidth: innerWidth,
       pickerRight: box.right, pickerWidth: box.width,
       titleClientWidth: title.clientWidth, titleScrollWidth: title.scrollWidth,
       gridClientWidth: grid.clientWidth, gridScrollWidth: grid.scrollWidth,
-      minDayWidth: Math.min(...dayWidths), scrollWorks,
+      minDayWidth: Math.min(...dayWidths), scrollWorks, controls, clippedControls,
     }
   })
   await page.screenshot({ path: `${output}/320-200pct-text-zoom-inline.png` })
   if (enlarged.docWidth > enlarged.viewportWidth + 1
     || enlarged.pickerRight > enlarged.viewportWidth + 2
     || enlarged.titleScrollWidth > enlarged.titleClientWidth + 2
+    || enlarged.clippedControls.length > 0
     || !enlarged.scrollWorks
     || enlarged.minDayWidth < 40) {
     failures.push(`200% text zoom overflow: ${JSON.stringify(enlarged)}`)
