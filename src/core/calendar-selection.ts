@@ -162,10 +162,12 @@ function positiveInteger(value: number, name: string): number {
 }
 
 function resolveOptions(input: CalendarSelectionOptions, previous?: ResolvedOptions): ResolvedOptions {
-  const minDate = input.minDate === undefined ? previous?.minDate ?? null : input.minDate
-  const maxDate = input.maxDate === undefined ? previous?.maxDate ?? null : input.maxDate
-  if (minDate !== null && !isValidDate(minDate)) throw new RangeError('minDate must be a valid Date or null')
-  if (maxDate !== null && !isValidDate(maxDate)) throw new RangeError('maxDate must be a valid Date or null')
+  const minimum = input.minDate === undefined ? previous?.minDate ?? null : input.minDate
+  const maximum = input.maxDate === undefined ? previous?.maxDate ?? null : input.maxDate
+  if (minimum !== null && !isValidDate(minimum)) throw new RangeError('minDate must be a valid Date or null')
+  if (maximum !== null && !isValidDate(maximum)) throw new RangeError('maxDate must be a valid Date or null')
+  const minDate = minimum ? cloneDate(minimum) : null
+  const maxDate = maximum ? cloneDate(maximum) : null
   if (minDate && maxDate && dayNumber(minDate) > dayNumber(maxDate)) throw new RangeError('minDate is after maxDate')
   const disabledDate = input.disabledDate === undefined ? previous?.disabledDate ?? null : input.disabledDate
   if (disabledDate !== null && typeof disabledDate !== 'function') throw new TypeError('disabledDate must be a function or null')
@@ -181,7 +183,7 @@ function resolveOptions(input: CalendarSelectionOptions, previous?: ResolvedOpti
   const now = input.now === undefined ? previous?.now ?? (() => new Date()) : input.now ?? (() => new Date())
   if (typeof now !== 'function') throw new TypeError('now must be a function or null')
   return {
-    minDate: minDate ? cloneDate(minDate) : null, maxDate: maxDate ? cloneDate(maxDate) : null,
+    minDate, maxDate,
     disabledDate, maxSelections, minRangeDays, maxRangeDays, weekStartsOn,
     fixedWeeks: input.fixedWeeks ?? previous?.fixedWeeks ?? false, now,
   }
@@ -250,8 +252,9 @@ export class CalendarSelectionController {
   }
 
   #selectable(ordinal: number): Date | null {
-    if (this.#options.minDate && ordinal < dayNumber(this.#options.minDate)) return null
-    if (this.#options.maxDate && ordinal > dayNumber(this.#options.maxDate)) return null
+    const { minDate, maxDate } = this.#options
+    if (minDate && ordinal < dayNumber(minDate)) return null
+    if (maxDate && ordinal > dayNumber(maxDate)) return null
     const date = localDay(ordinal)
     if (!date || this.#options.disabledDate?.(cloneDate(date))) return null
     return date
@@ -545,19 +548,24 @@ export class CalendarSelectionController {
     const start = range?.start ? dayNumber(range.start) : null
     const end = range?.end ? dayNumber(range.end) : null
     const previewEnd = start !== null && end === null ? this.#hoverDay : null
+    const activeEnd = end ?? previewEnd
+    const lo = start !== null && activeEnd !== null ? Math.min(start, activeEnd) : null
+    const hi = start !== null && activeEnd !== null ? Math.max(start, activeEnd) : null
+    // Derive the civil bounds once per snapshot, using the current local timezone.
+    const { minDate, maxDate } = this.#options
+    const minDay = minDate ? dayNumber(minDate) : -Infinity
+    const maxDay = maxDate ? dayNumber(maxDate) : Infinity
     const days: CalendarDay[] = []
     for (let index = 0; index < count; index += 1) {
       const ordinal = first - lead + index
       const parts = civilDayParts(ordinal)
-      const date = this.#selectable(ordinal)
-      const activeEnd = end ?? previewEnd
-      const lo = start !== null && activeEnd !== null ? Math.min(start, activeEnd) : null
-      const hi = start !== null && activeEnd !== null ? Math.max(start, activeEnd) : null
+      const date = dayInterval(parts.year, parts.month, parts.day, false)?.[0] ?? null
+      const disabled = !date || ordinal < minDay || ordinal > maxDay || Boolean(this.#options.disabledDate?.(cloneDate(date)))
       days.push({
         ...parts,
-        date: date ? cloneDate(date) : localDay(ordinal),
+        date,
         outside: parts.year !== year || parts.month !== month,
-        disabled: date === null,
+        disabled,
         today: ordinal === today,
         selected: selected === ordinal || Boolean(multiple?.has(ordinal)) || ordinal === start || ordinal === end,
         rangeStart: ordinal === start,

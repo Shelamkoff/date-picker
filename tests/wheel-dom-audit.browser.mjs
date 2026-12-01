@@ -17,6 +17,59 @@ async function check(run) {
   }
 }
 
+test('a bounded day wheel only consumes wheel input when it can move', async () => {
+  const result = await check(async () => {
+    const { DatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let reportSelection
+    const picker = new DatePicker(host, {
+      value: new Date(2026, 5, 15),
+      minDate: new Date(2026, 5, 15),
+      maxDate: new Date(2026, 5, 16),
+      loop: false,
+      onChange(value) { reportSelection?.(value.getDate()) },
+    })
+    try {
+      picker.open()
+      const days = host.querySelector('.sdp-wheel[aria-label="Day"]')
+      const scroll = (deltaY, options = {}) => !days.dispatchEvent(new WheelEvent('wheel', {
+        deltaY, bubbles: true, cancelable: true, ...options,
+      }))
+      const select = async (deltaY, deltaMode) => {
+        let timeout
+        const selected = new Promise((resolve, reject) => {
+          reportSelection = resolve
+          timeout = setTimeout(() => reject(new Error('Wheel selection did not settle')), 3000)
+        })
+        try {
+          const consumed = scroll(deltaY, { deltaMode })
+          return { consumed, day: await selected }
+        }
+        finally {
+          clearTimeout(timeout)
+          reportSelection = undefined
+        }
+      }
+
+      const aboveMinimum = scroll(-120)
+      const next = await select(1, WheelEvent.DOM_DELTA_LINE)
+      const belowMaximum = scroll(120)
+      const pinch = scroll(-120, { ctrlKey: true })
+      const previous = await select(-1, WheelEvent.DOM_DELTA_PAGE)
+      return { aboveMinimum, next, belowMaximum, pinch, previous }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, {
+    aboveMinimum: false,
+    next: { consumed: true, day: 16 },
+    belowMaximum: false,
+    pinch: false,
+    previous: { consumed: true, day: 15 },
+  })
+})
+
 test('failed wheel construction releases media query listeners and preserves the host', async () => {
   const result = await check(async () => {
     const { DatePicker } = await import('./dist/index.js')

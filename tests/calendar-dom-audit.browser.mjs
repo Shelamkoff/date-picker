@@ -76,6 +76,37 @@ test('updating calendar bounds keeps keyboard focus on an available day', async 
   assert.deepEqual(result, { day: '10', tabStops: 1, value: null })
 })
 
+test('Home and End stay in the current week when its first and last dates are disabled', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      inline: true,
+      value: new Date(2026, 9, 14),
+      weekStartsOn: 1,
+      disabledDate: date => date.getDate() === 12 || date.getDate() === 18,
+    })
+    try {
+      const middle = () => host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, 14)}"]`)
+      const press = key => {
+        const button = middle()
+        button.focus()
+        button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        return host.querySelector('.sdp-calendar__day:focus')?.dataset.dayOrdinal
+      }
+      return { home: press('Home'), end: press('End'), selectedDay: picker.value.getDate() }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  const { civilDayNumber } = await import('../dist/index.js')
+  assert.deepEqual(result, {
+    home: String(civilDayNumber(2026, 10, 13)),
+    end: String(civilDayNumber(2026, 10, 17)),
+    selectedDay: 14,
+  })
+})
+
 test('setting a date in a new month retains calendar focus and an open popup', async () => {
   const result = await page.evaluate(async () => {
     const { CalendarDatePicker } = await import('./dist/index.js')
@@ -601,6 +632,37 @@ for (const action of ['clear', 'setValue', 'navigate', 'update']) {
   })
 }
 
+test('hiding Today skips its predicate until explicitly requested', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let inspectedToday = 0
+    const picker = new CalendarDatePicker(host, {
+      inline: true,
+      showToday: false,
+      value: new Date(2026, 9, 14),
+      now: () => new Date(2027, 0, 12, 12),
+      disabledDate: date => {
+        if (date.getFullYear() === 2027 && date.getMonth() === 0 && date.getDate() === 12) {
+          inspectedToday += 1
+        }
+        return false
+      },
+    })
+    try {
+      const duringInitialRender = inspectedToday
+      picker.selectToday()
+      return {
+        duringInitialRender,
+        selected: [picker.value.getFullYear(), picker.value.getMonth() + 1, picker.value.getDate()],
+      }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { duringInitialRender: 0, selected: [2027, 1, 12] })
+})
+
 test('navigating with a changed predicate preserves the existing calendar selection', async () => {
   const result = await page.evaluate(async () => {
     const { CalendarDatePicker } = await import('./dist/index.js')
@@ -670,4 +732,27 @@ test('a rejected range hover remains absent when a changed predicate later allow
     finally { picker.destroy(); host.remove() }
   })
   assert.deepEqual(result, { before: [], after: [], start: 15, end: null })
+})
+
+test('moving onto a disabled day removes the pending range preview', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new CalendarDatePicker(host, {
+      inline: true, mode: 'range', value: { start: new Date(2026, 9, 15), end: null },
+      disabledDate: date => date.getDate() === 19,
+    })
+    try {
+      const moveTo = day => host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, day)}"]`)
+        .dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      const preview = () => [...host.querySelectorAll('.sdp-calendar__day.is-preview')].map(day => day.textContent)
+      moveTo(18)
+      const before = preview()
+      moveTo(19)
+      return { before, after: preview(), end: picker.value.end }
+    }
+    finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { before: ['15', '16', '17', '18'], after: [], end: null })
 })

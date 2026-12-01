@@ -100,6 +100,32 @@ test('min/max bounds are date-inclusive, and navigation respects month bounds', 
   assert.equal(picker.value, null, 'selection removed if constraints change')
 })
 
+test('calendar bounds and month cells follow the current local timezone', () => {
+  const previousZone = process.env.TZ
+  try {
+    process.env.TZ = 'UTC'
+    const picker = new CalendarSelectionController({
+      minDate: new Date('2026-10-15T00:30:00Z'),
+      maxDate: new Date('2026-10-16T00:30:00Z'),
+      now: () => date(2026, 10, 15),
+    })
+    const availableDays = () => picker.getMonth().days
+      .filter(day => !day.disabled)
+      .map(day => day.day)
+    assert.deepEqual(availableDays(), [15, 16])
+    assert.equal(picker.isSelectable(date(2026, 10, 14)), false)
+
+    process.env.TZ = 'America/New_York'
+    assert.deepEqual(availableDays(), [14, 15])
+    assert.equal(picker.isSelectable(date(2026, 10, 14)), true)
+    assert.equal(picker.isSelectable(date(2026, 10, 16)), false)
+  }
+  finally {
+    if (previousZone === undefined) delete process.env.TZ
+    else process.env.TZ = previousZone
+  }
+})
+
 test('rejected inputs do not corrupt state or change the mode', () => {
   const picker = new CalendarSelectionController({ mode: 'range' })
   assert.throws(() => picker.setValue(new Date()), TypeError)

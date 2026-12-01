@@ -476,13 +476,16 @@ export class CalendarDatePicker {
   #onGridPointerOver = (event: PointerEvent): void => {
     if (this.#destroyed || this.#view.disabled || this.#view.readOnly || !this.#model.isRangePending) return
     const button = this.#dayButton(event.target)
-    if (!button || button.disabled) return
+    if (!button || button.disabled) {
+      this.#onGridPointerLeave()
+      return
+    }
     const ordinal = Number(button.dataset.dayOrdinal)
     const date = civilOrdinalToDate(ordinal)
     if (date) { this.#hover(date); this.#refreshRangePreview() }
   }
   #onGridPointerLeave = (): void => {
-    if (!this.#model.isRangePending) return
+    if (!this.#model.isRangePending || !this.#hoverDate) return
     this.#hover(null)
     this.#refreshRangePreview()
   }
@@ -531,6 +534,7 @@ export class CalendarDatePicker {
     const current = Number(button.dataset.dayOrdinal)
     let next: number | null = null
     let direction = 1
+    let searchDays = 366
     switch (event.key) {
       case 'ArrowLeft':
         direction = this.#document.defaultView?.getComputedStyle(this.#grid).direction === 'rtl' ? 1 : -1
@@ -542,8 +546,15 @@ export class CalendarDatePicker {
         break
       case 'ArrowUp': next = current - 7; direction = -1; break
       case 'ArrowDown': next = current + 7; break
-      case 'Home': next = current - ((civilWeekday(current) - this.#model.weekStartsOn + 7) % 7); direction = -1; break
-      case 'End': next = current + (6 - ((civilWeekday(current) - this.#model.weekStartsOn + 7) % 7)); break
+      case 'Home':
+      case 'End': {
+        const firstDay = current - ((civilWeekday(current) - this.#model.weekStartsOn + 7) % 7)
+        const home = event.key === 'Home'
+        next = home ? firstDay : firstDay + 6
+        direction = home ? 1 : -1
+        searchDays = 7
+        break
+      }
       case 'PageUp': {
         const { year, month, day } = civilDayParts(current)
         const shifted = shiftCalendarMonth(year, month, event.shiftKey ? -12 : -1)
@@ -562,7 +573,7 @@ export class CalendarDatePicker {
       default: return
     }
     event.preventDefault()
-    if (next !== null) this.#focusNearest(next, direction)
+    if (next !== null) this.#focusNearest(next, direction, searchDays)
   }
   #onRootKeydown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || !this.#open) return
@@ -581,9 +592,9 @@ export class CalendarDatePicker {
     })
   }
 
-  #focusNearest(from: number, direction: number): void {
+  #focusNearest(from: number, direction: number, searchDays: number): void {
     this.#mutate(revision => {
-      for (let offset = 0; offset < 366; offset += 1) {
+      for (let offset = 0; offset < searchDays; offset += 1) {
         const index = from + offset * direction
         const { year, month } = civilDayParts(index)
         const date = civilOrdinalToDate(index)
@@ -700,7 +711,7 @@ export class CalendarDatePicker {
   #prepareRender(model = this.#model, view = this.#view, open = this.isOpen): PreparedRender {
     const value = model.value
     const formatted = view.formatValue?.(model.value, model.mode) ?? formatDisplay(value, model.mode, view.locale)
-    const todayDisabled = view.disabled || view.readOnly || !model.canSelectToday()
+    const todayDisabled = !view.showToday || view.disabled || view.readOnly || !model.canSelectToday()
     const month = open ? model.getMonth() : null
     return { value, formatted, open, todayDisabled, month }
   }
