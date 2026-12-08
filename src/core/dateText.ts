@@ -1,11 +1,13 @@
 import type { CalendarSelectionMode, CalendarSelectionValue } from './calendar-selection.js'
+import { dayInterval, exactLocalDateTimes, isValidDate } from './calendar.js'
 
 export const dateFieldFormats = ['locale', 'iso', 'dmy', 'mdy'] as const
 export type DateFieldFormat = typeof dateFieldFormats[number]
 
 export function resolveDateFormat(format: DateFieldFormat, locale = 'en-US'): Exclude<DateFieldFormat, 'locale'> {
+  if (!dateFieldFormats.includes(format)) throw new RangeError('Unknown date text format')
   if (format !== 'locale') return format
-  const first = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'numeric', day: 'numeric' })
+  const first = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'numeric', day: 'numeric', calendar: 'gregory' })
     .formatToParts(new Date(2000, 0, 1)).find(part => part.type === 'day' || part.type === 'month' || part.type === 'year')
   return first?.type === 'month' ? 'mdy' : first?.type === 'year' ? 'iso' : 'dmy'
 }
@@ -13,6 +15,7 @@ export function resolveDateFormat(format: DateFieldFormat, locale = 'en-US'): Ex
 const pad = (value: number) => String(value).padStart(2, '0')
 
 export function formatDateText(date: Date, format: Exclude<DateFieldFormat, 'locale'>, time = false) {
+  if (!isValidDate(date) || date.getFullYear() < 0 || date.getFullYear() > 9999) throw new RangeError('Date text requires a valid four-digit Gregorian year')
   const [year, month, day] = [String(date.getFullYear()).padStart(4, '0'), pad(date.getMonth() + 1), pad(date.getDate())]
   const text = format === 'dmy' ? `${day}.${month}.${year}` : format === 'mdy' ? `${month}/${day}/${year}` : `${year}-${month}-${day}`
   if (!time) return text
@@ -36,16 +39,25 @@ export function parseDateText(text: string, format: Exclude<DateFieldFormat, 'lo
   const day = Number(parts[iso ? 3 : format === 'dmy' ? 1 : 2])
   const hour = Number(parts[4] ?? (time ? previous?.getHours() : undefined) ?? 0)
   const minute = Number(parts[5] ?? (time ? previous?.getMinutes() : undefined) ?? 0)
-  const date = new Date(0)
-  date.setFullYear(year, month - 1, day)
-  date.setHours(hour, minute, 0, 0)
-  if (date.getFullYear() === year && date.getMonth() + 1 === month && date.getDate() === day && date.getHours() === hour && date.getMinutes() === minute) return date
-  return undefined
+  if (!time) return dayInterval(year, month, day, false)?.[0]
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return undefined
+  const candidates = exactLocalDateTimes(year, month, day, hour, minute)
+  if (isValidDate(previous)) {
+    if (previous.getFullYear() === year && previous.getMonth() + 1 === month && previous.getDate() === day) {
+      const expected = previous.getTime() + ((hour - previous.getHours()) * 60 + minute - previous.getMinutes()) * 60_000
+        - previous.getSeconds() * 1000 - previous.getMilliseconds()
+      const occurrence = candidates.find(date => date.getTime() === expected)
+      if (occurrence) return occurrence
+    }
+    const sameOffset = candidates.find(date => date.getTimezoneOffset() === previous.getTimezoneOffset())
+    if (sameOffset) return sameOffset
+  }
+  return candidates[0]
 }
 
 export function formatSelectionText(value: CalendarSelectionValue, format: Exclude<DateFieldFormat, 'locale'>) {
   if (value === null) return ''
-  if (value instanceof Date) return formatDateText(value, format)
+  if (value instanceof Date || isValidDate(value)) return formatDateText(value, format)
   const dates = 'start' in value ? [value.start, value.end] : value
   return dates.filter(date => date !== null).map(date => formatDateText(date, format)).join('start' in value ? ' – ' : ', ')
 }
