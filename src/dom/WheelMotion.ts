@@ -184,7 +184,7 @@ export class WheelMotion {
     const interpolation = 1 - Math.exp(-elapsed / this.#responseTime)
     this.#position += distance * interpolation
     this.#write(this.#position)
-    if (token === this.#animationToken && !this.#framePending && this.#phase !== 'idle') this.#queueFrame(token)
+    if (token === this.#animationToken && !this.#framePending) this.#queueFrame(token)
   }
 
   #finishImmediately(): void {
