@@ -272,3 +272,7 @@ Open http://127.0.0.1:4173/. CSS is served directly from `src/style.css` and `de
 ## License
 
 MIT
+
+### Additional pickers
+
+The package also exports `TimePicker`, `createPeriodPicker`, and `createDatePickerInput`. `TimePicker` accepts `HH:mm` values, `minTime`, `maxTime`, and `minuteStep`. Period pickers support month (`YYYY-MM`) and year (`YYYY`) precision. The calendar supports month/year navigation and two-month range views. Import date-text, time and period helpers from the `/core` subpath.

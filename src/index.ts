@@ -1,4 +1,7 @@
 export * from './core/index.js'
 export * from './dom/DatePicker.js'
 export * from './dom/CalendarDatePicker.js'
+export * from './dom/TimePicker.js'
+export * from './dom/PeriodPicker.js'
+export * from './dom/createDatePickerInput.js'
 export * from './dom/createDatePickerWidget.js'

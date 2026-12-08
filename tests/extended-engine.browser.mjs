@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { launchTestBrowser } from './browser-support.mjs'
+let browser,url
+before(async()=>{({browser,url}=await launchTestBrowser())})
+after(async()=>{await browser?.close()})
+test('time and calendar extensions mount and destroy without replacing host contents',async()=>{
+ const page=await browser.newPage({timezoneId:'UTC'})
+ try{
+  await page.goto(url)
+  const result=await page.evaluate(async()=>{
+    const {TimePicker,CalendarDatePicker}=await import('./dist/index.js')
+    const host=document.createElement('div');const keep=document.createElement('span');host.append(keep);document.body.append(host)
+    const time=new TimePicker(host,{inline:true,value:'09:31',minuteStep:15})
+    const initial=time.value;time.setValue('10:15');const updated=time.value
+    time.destroy()
+    const calendar=new CalendarDatePicker(host,{inline:true,mode:'range',months:2,value:{start:new Date(2026,6,10),end:new Date(2026,6,20)}})
+    const range=[calendar.value.start.getDate(),calendar.value.end.getDate()]
+    calendar.destroy()
+    const preserved=host.children.length===1&&host.firstChild===keep
+    host.remove();return {initial,updated,range,preserved}
+  })
+  assert.deepEqual(result,{initial:'09:30',updated:'10:15',range:[10,20],preserved:true})
+ }finally{await page.close()}
+})

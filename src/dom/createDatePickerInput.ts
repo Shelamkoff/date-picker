@@ -1,0 +1,220 @@
+import type { CalendarSelectionValue } from '../core/calendar-selection.js'
+import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText, parseSelectionText, resolveDateFormat, type DateFieldFormat } from '../core/dateText.js'
+import { parsePeriodValue } from '../core/period.js'
+import { normalizeTimeValue } from '../core/time.js'
+import { CalendarDatePicker, type CalendarDatePickerOptions } from './CalendarDatePicker.js'
+import { DatePicker, type DatePickerWidgetOptions } from './DatePicker.js'
+import { createPeriodPicker, type PeriodPickerConfiguration } from './PeriodPicker.js'
+import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
+import { TimePicker, type TimePickerOptions } from './TimePicker.js'
+
+type InputReason = 'input' | 'select' | 'clear' | 'today' | 'now'
+type InputSettings<Value, Options> = {
+  readonly label?: string
+  readonly format?: DateFieldFormat
+  readonly value?: Value
+  readonly options?: Omit<Options, 'value' | 'onChange'>
+  readonly onChange?: (value: Value, reason: InputReason) => void
+}
+export type WheelInputOptions = InputSettings<Date | null, DatePickerWidgetOptions> & { readonly view?: 'wheel' }
+export type CalendarInputOptions = InputSettings<CalendarSelectionValue, CalendarDatePickerOptions> & { readonly view: 'calendar' }
+export type TimeInputOptions = InputSettings<string | null, TimePickerOptions> & { readonly view: 'time' }
+export type PeriodInputOptions = InputSettings<string | null, PeriodPickerConfiguration & { readonly inline?: boolean }> & { readonly view: 'period' }
+
+export interface DatePickerInput<Value> {
+  readonly element: HTMLElement
+  readonly input: HTMLInputElement
+  value: Value
+  open(): void
+  close(): void
+  focus(): void
+  destroy(): void
+}
+
+interface Widget<Value> {
+  readonly value: Value
+  setValue(value: Value): void
+  focus(): void
+  destroy(): void
+}
+
+const documentIds = new WeakMap<Document, number>()
+
+function mountInput<Value>(host: HTMLElement, options: {
+  label: string; placeholder: string; minWidth: number;
+  disabled?: boolean | undefined; readOnly?: boolean | undefined; inline?: boolean | undefined;
+  create: (host: HTMLElement, change: (value: Value, reason: InputReason) => void) => Widget<Value>;
+  format: (value: Value) => string;
+  parse: (text: string, previous: Value) => Value | undefined;
+  closeAfter?: (value: Value, reason: InputReason) => boolean;
+  onChange?: ((value: Value, reason: InputReason) => void) | undefined;
+}): DatePickerInput<Value> {
+  const document = host.ownerDocument
+  const window = document.defaultView
+  const events = new (window?.AbortController ?? AbortController)()
+  const element = document.createElement('div')
+  element.className = 'sdp-datepicker sdp-date-input'
+  const label = document.createElement('label')
+  label.className = 'sdp-date-input__label'
+  const name = document.createElement('span')
+  name.textContent = options.label
+  const input = document.createElement('input')
+  input.type = 'text'
+  input.className = 'sdp-date-input__field'
+  input.autocomplete = 'off'
+  input.placeholder = options.placeholder
+  input.disabled = Boolean(options.disabled)
+  input.readOnly = Boolean(options.readOnly)
+  const popup = document.createElement('div')
+  popup.className = 'sdp-date-input__panel'
+  if (!options.inline) {
+    const id = (documentIds.get(document) ?? 0) + 1
+    documentIds.set(document, id)
+    popup.id = `sdp-date-input-panel-${id}`
+    input.setAttribute('role', 'combobox')
+    input.setAttribute('aria-haspopup', 'dialog')
+    input.setAttribute('aria-expanded', 'false')
+    input.setAttribute('aria-controls', popup.id)
+    popup.setAttribute('role', 'dialog')
+    popup.setAttribute('aria-label', options.label)
+    if (typeof popup.showPopover === 'function') popup.setAttribute('popover', 'manual')
+  }
+  popup.hidden = !options.inline
+  label.append(name, input)
+  element.append(label, popup)
+
+  let open = Boolean(options.inline)
+  let dirty = false
+  function sync(value: Value) {
+    input.value = options.format(value)
+    input.removeAttribute('aria-invalid')
+    dirty = false
+  }
+  const widget = options.create(popup, (value, reason) => {
+    sync(value)
+    if (options.closeAfter?.(value, reason)) { close(); input.focus({ preventScroll: true }) }
+    options.onChange?.(value, reason)
+  })
+  sync(widget.value)
+  host.append(element)
+
+  function position() {
+    if (!open || options.inline || !window) return
+    const anchor = input.getBoundingClientRect()
+    const width = Math.min(window.innerWidth - 16, Math.max(anchor.width, options.minWidth))
+    popup.style.width = `${Math.max(1, width)}px`
+    popup.style.maxHeight = ''
+    const placement = resolvePopoverVerticalPlacement({ anchorTop: anchor.top, anchorBottom: anchor.bottom, popoverHeight: popup.offsetHeight, viewportHeight: window.innerHeight })
+    popup.style.maxHeight = `${placement.maxHeight}px`
+    popup.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`
+    popup.style.top = `${placement.openAbove ? anchor.top - popup.offsetHeight - 7 : anchor.bottom + 7}px`
+  }
+  function show() {
+    if (options.disabled || options.inline || open) return
+    open = true
+    popup.hidden = false
+    popup.showPopover?.()
+    input.setAttribute('aria-expanded', 'true')
+    position()
+  }
+  function close() {
+    if (!open || options.inline) return
+    open = false
+    if (typeof popup.hidePopover === 'function' && popup.matches(':popover-open')) popup.hidePopover()
+    popup.hidden = true
+    input.setAttribute('aria-expanded', 'false')
+  }
+  function commit() {
+    if (!dirty || input.readOnly || input.disabled) return true
+    const value = options.parse(input.value.trim(), widget.value)
+    if (value === undefined) { input.setAttribute('aria-invalid', 'true'); return false }
+    try { widget.setValue(value) }
+    catch (error) { if (!(error instanceof RangeError)) throw error; input.setAttribute('aria-invalid', 'true'); return false }
+    sync(widget.value)
+    options.onChange?.(widget.value, input.value ? 'input' : 'clear')
+    return true
+  }
+  const listen = { signal: events.signal }
+  input.addEventListener('click', show, listen)
+  input.addEventListener('input', () => { dirty = true; input.removeAttribute('aria-invalid') }, listen)
+  input.addEventListener('blur', event => { if (!open && !element.contains(event.relatedTarget as Node | null)) commit() }, listen)
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return
+    if (event.key === 'ArrowDown' || (event.key === 'Enter' && !dirty)) {
+      event.preventDefault(); show(); widget.focus()
+    } else if (event.key === 'Enter') {
+      event.preventDefault(); if (commit()) close()
+    }
+  }, listen)
+  element.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing || (!open && !dirty)) return
+    event.preventDefault(); event.stopPropagation(); sync(widget.value); close(); input.focus({ preventScroll: true })
+  }, listen)
+  const outside = (event: Event) => { if (!event.composedPath().includes(element)) { commit(); close() } }
+  document.addEventListener('pointerdown', outside, { ...listen, capture: true })
+  document.addEventListener('focusin', outside, listen)
+  window?.addEventListener('resize', position, listen)
+  window?.addEventListener('scroll', position, { ...listen, capture: true })
+
+  return {
+    element, input,
+    get value() { return widget.value },
+    set value(value) { widget.setValue(value); sync(widget.value) },
+    open: show, close,
+    focus: () => input.focus({ preventScroll: true }),
+    destroy() { events.abort(); close(); widget.destroy(); element.remove() },
+  }
+}
+
+export function createDatePickerInput(host: HTMLElement, config: CalendarInputOptions): DatePickerInput<CalendarSelectionValue>
+export function createDatePickerInput(host: HTMLElement, config: TimeInputOptions | PeriodInputOptions): DatePickerInput<string | null>
+export function createDatePickerInput(host: HTMLElement, config?: WheelInputOptions): DatePickerInput<Date | null>
+export function createDatePickerInput(host: HTMLElement, config: WheelInputOptions | CalendarInputOptions | TimeInputOptions | PeriodInputOptions = {}): DatePickerInput<Date | null> | DatePickerInput<CalendarSelectionValue> | DatePickerInput<string | null> {
+  const format = resolveDateFormat(config.format ?? 'locale', config.options?.locale)
+  if (config.view === 'calendar') {
+    const options = config.options ?? {}
+    const mode = options.mode ?? 'single'
+    const initial = config.value ?? (mode === 'range' ? { start: null, end: null } : mode === 'multiple' ? [] : null)
+    return mountInput<CalendarSelectionValue>(host, {
+      label: config.label ?? options.pickerLabel ?? 'Choose date', placeholder: options.placeholder ?? dateTextPlaceholder(format, false),
+      minWidth: 256, disabled: options.disabled, inline: options.inline, readOnly: options.readOnly,
+      create: (host, onChange) => new CalendarDatePicker(host, { ...options, inline: true, value: initial, onChange }),
+      format: value => formatSelectionText(value, format), parse: text => parseSelectionText(text, format, mode),
+      closeAfter: (value, reason) => reason === 'clear' || ((options.closeOnSelect ?? mode !== 'multiple') && (mode !== 'range' || Boolean(value && 'end' in value && value.end))),
+      onChange: config.onChange,
+    })
+  }
+  if (config.view === 'time') {
+    const options = config.options ?? {}
+    return mountInput<string | null>(host, {
+      label: config.label ?? options.pickerLabel ?? 'Choose time', placeholder: options.placeholder ?? 'HH:mm',
+      minWidth: 160, disabled: options.disabled, inline: options.inline,
+      create: (host, onChange) => new TimePicker(host, { ...options, inline: true, value: config.value ?? null, onChange }),
+      format: value => value ?? '', parse: text => {
+        if (!text) return null
+        try { return normalizeTimeValue(text, options) } catch { return undefined }
+      }, onChange: config.onChange,
+    })
+  }
+  if (config.view === 'period') {
+    const options = config.options ?? {}
+    const precision = options.precision ?? 'month'
+    return mountInput<string | null>(host, {
+      label: config.label ?? options.pickerLabel ?? (precision === 'month' ? 'Choose month' : 'Choose year'),
+      placeholder: precision === 'month' ? 'YYYY-MM' : 'YYYY',
+      minWidth: 256, disabled: options.disabled, readOnly: options.readOnly, inline: options.inline,
+      create: (host, onChange) => createPeriodPicker(host, { ...options, value: config.value ?? null, onChange }),
+      format: value => value ?? '', parse: text => text ? parsePeriodValue(text, precision) ?? undefined : null,
+      closeAfter: () => options.view !== 'wheel', onChange: config.onChange,
+    })
+  }
+  const options = config.options ?? {}
+  return mountInput<Date | null>(host, {
+    label: config.label ?? options.pickerLabel ?? 'Choose date', placeholder: options.placeholder ?? dateTextPlaceholder(format, options.enableTime ?? false),
+    minWidth: options.enableTime ? 368 : 256, disabled: options.disabled, inline: options.inline,
+    create: (host, onChange) => new DatePicker(host, { ...options, inline: true, value: config.value ?? null, onChange }),
+    format: value => value ? formatDateText(value, format, options.enableTime) : '',
+    parse: (text, previous) => text ? parseDateText(text, format, options.enableTime, previous) : null,
+    onChange: config.onChange,
+  })
+}

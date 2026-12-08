@@ -534,9 +534,8 @@ export class CalendarSelectionController {
     this.#emit({ type: 'state', reason: 'hover' })
   }
 
-  getMonth(): CalendarMonth {
-    const year = this.#year
-    const month = this.#month
+  getMonth(offset = 0): CalendarMonth {
+    const { year, month } = offset ? shiftCalendarMonth(this.#year, this.#month, offset) : this
     const first = civilDayNumber(year, month, 1)
     const lead = (civilWeekday(first) - this.#options.weekStartsOn + 7) % 7
     const count = this.#options.fixedWeeks ? 42 : Math.ceil((lead + daysInMonth(year, month)) / 7) * 7

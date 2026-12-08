@@ -1,0 +1,23 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { parseDateText, formatDateText, parseSelectionText, normalizeTimeValue, parsePeriodValue } from '../dist/core/index.js'
+test('date text uses local civil dates and rejects invalid days', () => {
+  const date = parseDateText('2024-02-29', 'iso')
+  assert.equal(formatDateText(date, 'iso'), '2024-02-29')
+  assert.equal(formatDateText(parseDateText('29.02.2024', 'dmy'), 'iso'), '2024-02-29')
+  assert.equal(formatDateText(parseDateText('02/29/2024', 'mdy'), 'iso'), '2024-02-29')
+  assert.equal(parseDateText('2023-02-29', 'iso'), undefined)
+  assert.equal(parseDateText('2024-04-31', 'iso'), undefined)
+  assert.equal(parseDateText('2024-01-01T10:00', 'iso'), undefined)
+})
+test('date ranges and time/period normalization are public core APIs', () => {
+  const range = parseSelectionText('2024-02-28 – 2024-03-01', 'iso', 'range')
+  assert.equal(formatDateText(range.start,'iso'), '2024-02-28')
+  assert.equal(formatDateText(range.end,'iso'), '2024-03-01')
+  assert.equal(normalizeTimeValue('09:31',{minuteStep:15}), '09:30')
+  assert.equal(normalizeTimeValue('08:00',{minTime:'09:15'}), '09:15')
+  assert.throws(()=>normalizeTimeValue('25:00'),RangeError)
+  assert.equal(parsePeriodValue('2/2024','month'), '2024-02')
+  assert.equal(parsePeriodValue('2024','year'), '2024')
+  assert.equal(parsePeriodValue('2024-13','month'), null)
+})
