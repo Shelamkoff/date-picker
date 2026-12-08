@@ -36,6 +36,8 @@ export interface DatePickerInput<Value> {
   focus(): void
   /** Rebind native form listeners after moving the field into a different tree. */
   refreshFormOwner(): void
+  /** Reconcile completed native resets before synchronously reading form data. */
+  flushFormReset(): void
   destroy(): void
 }
 
@@ -294,6 +296,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     open: show, close,
     focus: () => { if (!destroyed) { bindEventRoot(); input.focus({ preventScroll: true }) } },
     refreshFormOwner: () => { releaseOutside?.(); releaseOutside = undefined; bindEventRoot() },
+    flushFormReset: flushResets,
     destroy() {
       if (destroyed) return
       destroyed = true; revision++

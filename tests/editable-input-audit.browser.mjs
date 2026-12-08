@@ -216,3 +216,50 @@ test('requestSubmit immediately after reset reconciles model and form, including
     })
   } finally { await page.close() }
 })
+
+
+test('flushFormReset synchronizes direct FormData reads without settling a reset still in dispatch', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const form = document.createElement('form')
+      document.body.append(form)
+      const changes = []
+      const other = document.createElement('input')
+      other.name = 'time'; other.value = 'unrelated'
+      form.append(other)
+      const field = createDatePickerInput(form, { view: 'time', name: 'time', value: '09:30',
+        onChange: (value, reason) => changes.push([value, reason]) })
+      const read = () => ({ value: field.value, form: new FormData(form).getAll('time') })
+      let inside
+      try {
+        field.value = '11:00'
+        form.addEventListener('reset', event => {
+          field.flushFormReset()
+          inside = field.value
+          field.value = '12:00'
+        }, { once: true })
+        form.reset()
+        field.flushFormReset()
+        const superseded = read()
+        form.addEventListener('reset', event => event.preventDefault(), { once: true })
+        form.reset(); field.flushFormReset()
+        const canceled = read()
+        form.reset(); field.flushFormReset(); field.flushFormReset()
+        const reset = read()
+        await new Promise(resolve => setTimeout(resolve, 30))
+        return { inside, superseded, canceled, reset, changes, final: read() }
+      } finally { field.destroy(); form.remove() }
+    })
+    assert.deepEqual(result, {
+      inside: '11:00',
+      superseded: { value: '12:00', form: ['unrelated', '12:00'] },
+      canceled: { value: '12:00', form: ['unrelated', '12:00'] },
+      reset: { value: '09:30', form: ['unrelated', '09:30'] },
+      changes: [['09:30', 'reset']],
+      final: { value: '09:30', form: ['unrelated', '09:30'] },
+    })
+  } finally { await page.close() }
+})

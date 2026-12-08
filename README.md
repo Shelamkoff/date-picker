@@ -306,3 +306,5 @@ MIT
 The headless wheel controller follows the host's default timezone. If that zone changes while a controller is alive, the next state access or mutation recomputes normalized bounds, values, drafts and columns using the new local fields. Date-only values are re-normalized to the start of their new local civil day; this environment-driven refresh does not emit a user-change event.
 
 Editable inputs rebind form listeners on interaction after a tree move. When moving a field or its ancestor programmatically between document/shadow trees, call `inputBinding.refreshFormOwner()` before an immediate programmatic submit or reset without user interaction. This also supports closed shadow roots.
+
+For synchronous consumers of `new FormData(form)` immediately after `form.reset()`, call the editable binding's `flushFormReset()` first. It reconciles completed pending resets without committing an unvalidated text draft, and never settles a reset event still being dispatched. For several picker fields, flush each binding before constructing FormData. This does not intercept FormData or mutate other controls, including controls sharing the same name.
