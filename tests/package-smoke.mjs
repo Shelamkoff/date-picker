@@ -45,7 +45,23 @@ createDatePickerWidget(host, { view: 'calendar', mode: 'multiple', months: 2, mo
 new TimePicker(host, { value: '09:30' }).destroy()
 new PeriodPicker(host, { value: '2026-07' }).destroy()
 createPeriodPicker(host, { precision: 'year', view: 'wheel' }).destroy()
-createDatePickerInput(host, { view: 'time', value: '09:30' }).destroy()
+const timeInput = createDatePickerInput(host, { view: 'time', value: '09:30' })
+const timeValue: string | null = timeInput.value
+timeInput.refreshFormOwner()
+timeInput.flushFormReset()
+// @ts-expect-error Time input cannot receive Date objects.
+timeInput.value = new Date()
+timeInput.destroy()
+const dateInput = createDatePickerInput(host)
+const dateValue: Date | null = dateInput.value
+dateInput.flushFormReset()
+dateInput.destroy()
+const calendarInput = createDatePickerInput(host, { view: 'calendar', options: { mode: 'range', rangeValidationBudget: 366 } })
+calendarInput.value = { start: new Date(), end: null }
+calendarInput.flushFormReset()
+calendarInput.destroy()
+// @ts-expect-error Unsupported editable view.
+createDatePickerInput(host, { view: 'unknown' })
 // @ts-expect-error Selection mode must be supported.
 new CalendarDatePicker(host, { mode: 'invalid' })
 `)
