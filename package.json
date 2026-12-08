@@ -36,6 +36,7 @@
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:browser": "npm run demo:prepare && npm run build && node --test tests/*.browser.mjs",
     "test:package": "npm run build && node tests/package-smoke.mjs",
+    "test:mutation": "npm run build && node tests/mutation-smoke.mjs",
     "prepack": "npm run test",
     "demo:prepare": "node scripts/prepare-demo.mjs",
     "demo:build": "npm run demo:prepare && npm run build && node scripts/build-pages.mjs"

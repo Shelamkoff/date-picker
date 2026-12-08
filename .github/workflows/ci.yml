@@ -42,6 +42,10 @@ jobs:
       - name: Validate package contents
         run: node tests/package-smoke.mjs
 
+      - name: Targeted semantic mutation gate
+        if: matrix.node == '22.12.0' && matrix.timezone == 'UTC'
+        run: node tests/mutation-smoke.mjs
+
   browser-interactions:
     name: Browser interactions (${{ matrix.browser }})
     runs-on: ubuntu-latest
