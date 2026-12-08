@@ -150,3 +150,35 @@ test('a failed range completion restores the pending range and its preview', () 
   assert.deepEqual(picker.getMonth().days.filter(day => day.preview).map(day => day.day), preview)
   assert.deepEqual(events, [])
 })
+
+test('a calendar predicate cannot mutate its controller during validation', () => {
+  let picker
+  let nested = false
+  const initial = new Date(2026, 6, 14)
+  picker = new CalendarSelectionController({
+    disabledDate() {
+      if (nested) picker.clear()
+      return false
+    },
+  }, initial)
+  const events = []
+  picker.subscribe(event => events.push(event))
+  nested = true
+  assert.throws(() => picker.select(new Date(2026, 6, 15)), /must not mutate/)
+  assert.equal(picker.value.getDate(), 14)
+  assert.deepEqual(events, [])
+  nested = false
+  assert.equal(picker.select(new Date(2026, 6, 15)), true)
+  assert.equal(picker.value.getDate(), 15)
+})
+test('calendar clock callback recursion is rejected and does not leave a stuck guard', () => {
+  let picker, nested = false
+  picker = new CalendarSelectionController({now() {
+    if (nested) picker.getMonth()
+    return new Date(2026, 6, 14)
+  }})
+  nested = true
+  assert.throws(()=>picker.getMonth(),/must not mutate or recursively evaluate/)
+  nested = false
+  assert.equal(picker.getMonth().month,7)
+})
