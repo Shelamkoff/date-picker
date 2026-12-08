@@ -210,11 +210,14 @@ function mountInput<Value>(host: HTMLElement, options: {
     catch (error) { event.preventDefault(); throw error }
   }
   const reset = (event: Event) => {
-    if (event.target !== input.form || destroyed) return
+    const form = input.form
+    if (!form || event.target !== form || destroyed) return
     if (resetTask !== undefined) clearTimeout(resetTask)
     resetTask = setTimeout(() => {
       resetTask = undefined
-      if (destroyed || event.defaultPrevented || event.target !== input.form) return
+      // DOM clears event.target after dispatch for events inside shadow trees.
+      // Capture the owner synchronously and check it again after native reset.
+      if (destroyed || event.defaultPrevented || form !== input.form) return
       const before = committedKey
       widget.setValue(baseline)
       sync(widget.value)
