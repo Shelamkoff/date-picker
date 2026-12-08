@@ -1,6 +1,7 @@
 import { createMonthFormatter, createNumberFormatter } from '../core/format.js'
 import { parsePeriodValue, type PeriodPrecision } from '../core/period.js'
 import { DatePicker, type DatePickerWidgetOptions } from './DatePicker.js'
+import { monthInterval, yearInterval } from '../core/calendar.js'
 
 export interface PeriodPickerOptions {
   readonly value?: string | null
@@ -32,10 +33,35 @@ const monthText = (year: number, month: number) => `${yearText(year)}-${String(m
 
 function resolve(options: PeriodPickerOptions) {
   const precision = options.precision ?? 'month'
-  const min = options.min ? parsePeriodValue(options.min, precision) : null
-  const max = options.max ? parsePeriodValue(options.max, precision) : null
-  if ((options.min && !min) || (options.max && !max) || (min && max && min > max)) throw new RangeError('Invalid period bounds')
-  return { ...options, precision, min, max, locale: options.locale ?? 'en-US' }
+  if (precision !== 'month' && precision !== 'year') throw new RangeError('Unknown period precision')
+  const min = options.min == null ? null : parsePeriodValue(options.min, precision)
+  const max = options.max == null ? null : parsePeriodValue(options.max, precision)
+  if ((options.min != null && !min) || (options.max != null && !max) || (min && max && min > max)) throw new RangeError('Invalid period bounds')
+  const locale = new Intl.Locale(options.locale ?? 'en-US').toString()
+  // Resolve formatters before a new configuration can replace valid state.
+  createMonthFormatter(locale, 'long')
+  createNumberFormatter(locale, 1, false)
+  if (options.onChange != null && typeof options.onChange !== 'function') throw new TypeError('onChange must be a function')
+  if (options.onSelect != null && typeof options.onSelect !== 'function') throw new TypeError('onSelect must be a function')
+  return { ...options, precision, min, max, locale }
+}
+
+type ResolvedPeriodOptions = ReturnType<typeof resolve>
+
+function available(value: string, options: ResolvedPeriodOptions): boolean {
+  return (!options.min || value >= options.min) && (!options.max || value <= options.max)
+}
+
+function validatePeriod(value: string | null, options: ResolvedPeriodOptions): string | null {
+  if (value === null) return null
+  const parsed = parsePeriodValue(value, options.precision)
+  if (!parsed || !available(parsed, options)) throw new RangeError('Invalid or unavailable period')
+  return parsed
+}
+
+function updatedValue(current: string | null, patch: Partial<PeriodPickerOptions>, options: ResolvedPeriodOptions): string | null {
+  if (patch.value !== undefined) return validatePeriod(patch.value, options)
+  return current && parsePeriodValue(current, options.precision) && available(current, options) ? current : null
 }
 
 export class PeriodPicker {
@@ -52,6 +78,7 @@ export class PeriodPicker {
   #value: string | null = null
   #year: number
   #yearPage: number | null = null
+  #destroyed = false
 
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
     this.#document = host.ownerDocument
@@ -97,6 +124,7 @@ export class PeriodPicker {
 
   get value(): string | null { return this.#value }
   setValue(value: string | null): void {
+    this.#assertAlive()
     const next = this.#validate(value)
     if (next === this.#value) return
     this.#value = next
@@ -108,29 +136,46 @@ export class PeriodPicker {
   }
 
   update(options: Partial<PeriodPickerOptions>): void {
+    this.#assertAlive()
     const previous = this.#options
     const previousValue = this.#value
+    const previousYear = this.#year, previousPage = this.#yearPage
     const next = resolve({ ...previous, ...options })
+    const value = updatedValue(previousValue, options, next)
     this.#options = next
+    this.#value = value
     try {
-      if (options.value !== undefined) this.#value = this.#validate(options.value)
-      else if (this.#value && (!parsePeriodValue(this.#value, next.precision) || !this.#available(this.#value))) this.#value = null
-    } catch (error) { this.#options = previous; throw error }
-    if (previous.precision !== next.precision || previousValue !== this.#value) this.#yearPage = null
-    else if (this.#yearPage !== null) this.#yearPage = this.#clampYear(this.#yearPage)
-    this.#year = this.#value && previousValue !== this.#value ? Number(this.#value.slice(0, 4)) : this.#clampYear(this.#year)
-    this.#render()
+      if (previous.precision !== next.precision || previousValue !== value) this.#yearPage = null
+      else if (this.#yearPage !== null) this.#yearPage = this.#clampYear(this.#yearPage)
+      this.#year = value && previousValue !== value ? Number(value.slice(0, 4)) : this.#clampYear(this.#year)
+      this.#render()
+    } catch (error) {
+      this.#options = previous; this.#value = previousValue; this.#year = previousYear; this.#yearPage = previousPage
+      this.#render()
+      throw error
+    }
   }
 
-  focus(): void { this.#grid.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus({ preventScroll: true }) }
+  focus(): void {
+    this.#assertAlive()
+    const target = this.#grid.querySelector<HTMLButtonElement>('[tabindex="0"]')
+      ?? (!this.#previous.disabled ? this.#previous : !this.#next.disabled ? this.#next : null)
+    target?.focus({ preventScroll: true })
+  }
   backToMonths(): boolean {
-    if (this.#yearPage === null) return false
+    if (this.#destroyed || this.#yearPage === null) return false
     this.#yearPage = null
     this.#render()
     this.#yearToggle.focus({ preventScroll: true })
     return true
   }
-  destroy(): void { this.#events.abort(); this.element.remove() }
+  destroy(): void {
+    if (this.#destroyed) return
+    this.#destroyed = true
+    this.#events.abort(); this.element.remove()
+  }
+
+  #assertAlive(): void { if (this.#destroyed) throw new Error('PeriodPicker has been destroyed') }
 
   #button(className: string, label: string, action?: () => void): HTMLButtonElement {
     const button = this.#document.createElement('button')
@@ -146,23 +191,21 @@ export class PeriodPicker {
   }
 
   #available(value: string): boolean {
-    return (!this.#options.min || value >= this.#options.min) && (!this.#options.max || value <= this.#options.max)
+    return available(value, this.#options)
   }
 
   #validate(value: string | null): string | null {
-    if (value === null) return null
-    const parsed = parsePeriodValue(value, this.#options.precision)
-    if (!parsed || !this.#available(parsed)) throw new RangeError('Invalid or unavailable period')
-    return parsed
+    return validatePeriod(value, this.#options)
   }
 
   #commit(value: string | null, reason: 'select' | 'clear'): void {
-    if (this.#options.disabled || this.#options.readOnly) return
+    if (this.#destroyed || this.#options.disabled || this.#options.readOnly) return
+    const { onChange, onSelect } = this.#options
     if (value !== this.#value) {
       this.setValue(value)
-      this.#options.onChange?.(value, reason)
+      onChange?.(value, reason)
     }
-    if (value !== null && reason === 'select') this.#options.onSelect?.(value)
+    if (!this.#destroyed && value !== null && reason === 'select') onSelect?.(value)
   }
 
   get #monthView(): boolean { return this.#options.precision === 'month' && this.#yearPage === null }
@@ -183,7 +226,9 @@ export class PeriodPicker {
     const { precision, locale, disabled, readOnly } = this.#options
     const monthMode = this.#monthView
     const choosingYear = this.#yearPage !== null
-    const active = this.#grid.contains(this.#document.activeElement) ? (this.#document.activeElement as HTMLButtonElement).value : null
+    const root = this.element.getRootNode()
+    const focused = 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : this.#document.activeElement
+    const active = this.#grid.contains(focused) ? (focused as HTMLButtonElement).value : null
     const months = createMonthFormatter(locale, 'long')
     const years = createNumberFormatter(locale, 1, false)
     const first = monthMode ? this.#year : this.#firstYear()
@@ -239,6 +284,7 @@ export class PeriodPicker {
   }
 
   #onKey = (event: KeyboardEvent): void => {
+    if (event.isComposing || event.defaultPrevented) return
     const buttons = [...this.#grid.querySelectorAll<HTMLButtonElement>('button')]
     const index = buttons.indexOf(event.target as HTMLButtonElement)
     if (index < 0) return
@@ -248,7 +294,8 @@ export class PeriodPicker {
       if (!(direction < 0 ? this.#previous : this.#next).disabled) this.#navigate(direction)
       return
     }
-    const steps = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 3, ArrowUp: -3 } as const
+    const rtl = this.#document.defaultView?.getComputedStyle(this.#grid).direction === 'rtl'
+    const steps = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, ArrowDown: 3, ArrowUp: -3 } as const
     const step = steps[event.key as keyof typeof steps]
     if (step === undefined && event.key !== 'Home' && event.key !== 'End') return
     event.preventDefault()
@@ -268,25 +315,21 @@ export class PeriodPicker {
 function dateForPeriod(value: string, precision: PeriodPrecision, upper = false): Date {
   const parsed = parsePeriodValue(value, precision)
   if (!parsed) throw new RangeError('Invalid period')
-  const date = new Date(0)
   const year = Number(parsed.slice(0, 4))
-  const month = precision === 'month' ? Number(parsed.slice(5)) : upper ? 12 : 1
-  date.setFullYear(year, upper ? month : month - 1, upper ? 0 : 1)
-  date.setHours(12, 0, 0, 0)
-  return date
+  const interval = precision === 'month' ? monthInterval(year, Number(parsed.slice(5)), false) : yearInterval(year, false)
+  if (!interval) throw new RangeError('Period has no representable civil day')
+  return interval[upper ? 1 : 0]
 }
 
-function wheelOptions(options: PeriodPickerOptions): DatePickerWidgetOptions {
-  const config = resolve(options)
+function wheelOptions(config: ResolvedPeriodOptions): DatePickerWidgetOptions {
   return {
     inline: true, precision: config.precision, locale: config.locale,
     ...(config.visibleRows !== undefined ? { visibleRows: config.visibleRows } : {}),
     disabled: Boolean(config.disabled || config.readOnly), clearable: config.clearable ?? false, loop: config.loop ?? false,
-    minDate: config.min ? dateForPeriod(config.min, config.precision) : null,
-    maxDate: config.max ? dateForPeriod(config.max, config.precision, true) : null,
+    minDate: dateForPeriod(config.min ?? (config.precision === 'month' ? '0001-01' : '0001'), config.precision),
+    maxDate: dateForPeriod(config.max ?? (config.precision === 'month' ? '9999-12' : '9999'), config.precision, true),
     ...(config.pickerLabel ? { pickerLabel: config.pickerLabel } : {}),
     ...(config.clearLabel ? { clearLabel: config.clearLabel } : {}),
-    onChange: value => config.onChange?.(value ? periodFromDate(value, config.precision) : null, value ? 'select' : 'clear'),
   }
 }
 
@@ -295,25 +338,71 @@ function periodFromDate(value: Date, precision: PeriodPrecision) {
 }
 
 export class PeriodWheelPicker {
-  readonly #widget: DatePicker
-  #options: PeriodPickerOptions
+  readonly #host: HTMLElement
+  #widget: DatePicker
+  #options: ResolvedPeriodOptions
+  #value: string | null
+  #destroyed = false
+
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
-    this.#options = options
-    this.#widget = new DatePicker(host, { ...wheelOptions(options), value: options.value ? dateForPeriod(options.value, options.precision ?? 'month') : null })
+    this.#host = host
+    this.#options = resolve(options)
+    this.#value = validatePeriod(options.value ?? null, this.#options)
+    this.#widget = new DatePicker(host, this.#configuration(this.#options, this.#value))
   }
+
+  #configuration(options: ResolvedPeriodOptions, value: string | null): DatePickerWidgetOptions {
+    return {
+      ...wheelOptions(options),
+      value: value === null ? null : dateForPeriod(value, options.precision),
+      onChange: selected => {
+        if (this.#destroyed) return
+        const next = selected ? periodFromDate(selected, options.precision) : null
+        if (this.#value === next) return
+        this.#value = next
+        const { onChange, onSelect } = options
+        onChange?.(next, next ? 'select' : 'clear')
+        if (!this.#destroyed && next) onSelect?.(next)
+      },
+    }
+  }
+
   get element(): HTMLDivElement { return this.#widget.element }
-  get value(): string | null {
-    const value = this.#widget.value
-    return value ? periodFromDate(value, this.#options.precision ?? 'month') : null
+  get value(): string | null { return this.#value }
+
+  setValue(value: string | null): void {
+    this.#assertAlive()
+    const next = validatePeriod(value, this.#options)
+    this.#widget.setValue(next === null ? null : dateForPeriod(next, this.#options.precision))
+    this.#value = next
   }
-  setValue(value: string | null): void { this.#widget.setValue(value === null ? null : dateForPeriod(value, this.#options.precision ?? 'month')) }
+
   update(options: Partial<PeriodPickerOptions>): void {
-    const next = { ...this.#options, ...options }
-    this.#widget.update({ ...wheelOptions(next), ...(options.value !== undefined ? { value: options.value === null ? null : dateForPeriod(options.value, next.precision ?? 'month') } : {}) })
-    this.#options = next
+    this.#assertAlive()
+    const next = resolve({ ...this.#options, ...options })
+    const value = updatedValue(this.#value, options, next)
+    const configuration = this.#configuration(next, value)
+    if (next.precision !== this.#options.precision) {
+      // The date widget's precision is construction-only. Build the new view
+      // before releasing the old one; preserve the host and current focus.
+      const old = this.#widget
+      const root = old.element.getRootNode()
+      const focused = 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : old.element.ownerDocument.activeElement
+      const restoreFocus = old.element.contains(focused)
+      const widget = new DatePicker(this.#host, configuration)
+      this.#widget = widget
+      this.#options = next; this.#value = value
+      old.destroy()
+      if (restoreFocus && !next.disabled && !next.readOnly) widget.focus()
+    } else {
+      this.#widget.update(configuration)
+      this.#options = next; this.#value = value
+    }
   }
-  focus(): void { this.#widget.focus() }
-  destroy(): void { this.#widget.destroy() }
+
+  focus(): void { this.#assertAlive(); this.#widget.focus() }
+  destroy(): void { if (this.#destroyed) return; this.#destroyed = true; this.#widget.destroy() }
+  #assertAlive(): void { if (this.#destroyed) throw new Error('PeriodPicker has been destroyed') }
 }
 
 export function createPeriodPicker(host: HTMLElement, options: PeriodPickerConfiguration = {}): PeriodPicker | PeriodWheelPicker {
