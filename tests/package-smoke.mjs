@@ -29,12 +29,13 @@ try {
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
-import { DatePicker, CalendarDatePicker, createDatePickerWidget } from '@shelamkoff/date-picker'
+import { DatePicker, CalendarDatePicker, createDatePickerWidget, TimePicker, PeriodPicker, createPeriodPicker, createDatePickerInput } from '@shelamkoff/date-picker'
 import { createDatePicker, CalendarSelectionController } from '@shelamkoff/date-picker/core'
 assert.equal(typeof globalThis.document, 'undefined')
 assert.equal(typeof DatePicker, 'function')
 assert.equal(typeof CalendarDatePicker, 'function')
 assert.equal(typeof createDatePickerWidget, 'function')
+for (const api of [TimePicker, PeriodPicker, createPeriodPicker, createDatePickerInput]) assert.equal(typeof api, 'function')
 const wheel = createDatePicker({ now: () => new Date(2026, 10, 7) })
 assert.equal(wheel.value, null)
 wheel.open()
@@ -57,11 +58,15 @@ const range: CalendarRange = { start: value, end: null }
 new CalendarSelectionController({ mode: 'range' }, range)
 `)
   await writeFile(resolve(consumer, 'dom.mts'), `
-import { DatePicker, CalendarDatePicker, createDatePickerWidget } from '@shelamkoff/date-picker'
+import { DatePicker, CalendarDatePicker, createDatePickerWidget, TimePicker, PeriodPicker, createPeriodPicker, createDatePickerInput } from '@shelamkoff/date-picker'
 const host = document.createElement('div')
 new DatePicker(host, { minuteStep: 5 }).update({ value: null })
 new CalendarDatePicker(host, { mode: 'range' }).setValue({ start: null, end: null })
-createDatePickerWidget(host, { view: 'calendar', mode: 'multiple' }).destroy()
+createDatePickerWidget(host, { view: 'calendar', mode: 'multiple', months: 2, monthYearNavigation: true }).destroy()
+new TimePicker(host, { value: '09:30' }).destroy()
+new PeriodPicker(host, { value: '2026-07' }).destroy()
+createPeriodPicker(host, { precision: 'year', view: 'wheel' }).destroy()
+createDatePickerInput(host, { view: 'time', value: '09:30' }).destroy()
 // @ts-expect-error Selection mode must be supported.
 new CalendarDatePicker(host, { mode: 'invalid' })
 `)

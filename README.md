@@ -9,6 +9,8 @@ A dependency-free, framework-agnostic date and time picker written in TypeScript
 - zero runtime dependencies;
 - standalone DOM widgets and DOM-independent controllers;
 - calendar mode: single date, date range, multiple dates, inline and popover presentation;
+- optional two-month calendar and direct month/year navigation;
+- standalone time and period pickers, editable date, range, time and period inputs;
 - date-only and date-time modes;
 - min/max constraints applied to every wheel;
 - configurable minute step;
@@ -258,6 +260,32 @@ Range validation checks every interior civil day for unavailable dates, includin
 Home and End focus the first and last available days of the current week. Other date-navigation keys skip unavailable dates within a 366-day search window. If an application disables a longer consecutive interval, use the month navigation buttons to reach later dates.
 
 The calendar uses locale-native numerals for day, year and ISO week labels, and chooses non-ambiguous compact weekday names where possible. Inline calendars shrink with their containers; for mobile popovers, the actions remain reachable and the time-wheel columns fit in the available width. At 320px, a seven-day week including optional week numbers fits at normal text size. When root text is enlarged to 200%, the calendar keeps legible cells and scrolls the two-dimensional date grid horizontally inside the widget, without scrolling the entire document. This is a text-size test, not a claim of full browser-zoom or WCAG conformance. Full-date accessibility labels use the Gregorian calendar even for locales whose default calendar differs. `destroy()` removes event listeners so previously retained DOM references no longer operate a destroyed widget.
+
+## Extended calendar navigation
+
+`CalendarDatePicker` accepts `months: 1 | 2` (default 1) and `monthYearNavigation: boolean` (default false). When enabled, the month/year caption opens a period picker and returns focus to the calendar on selection or cancellation. The two-month layout collapses to one month in narrow containers. Range selection and preview share one model across both grids. The second grid does not expose duplicate outside-month days as selectable dates.
+
+`CalendarSelectionController.getMonth(offset = 0)` returns a snapshot of the requested relative month without changing the current selection or viewed month. The offset must be a safe integer.
+
+`monthLabel`, `yearLabel`, `backToCalendarLabel`, `previousYearLabel`, `nextYearLabel`, `previousYearsLabel` and `nextYearsLabel` localize the period navigation.
+
+## Editable fields and period selection
+
+`createDatePickerInput(host, config)` adds an editable text field with a panel that opens on click. Set `config.view` to `wheel`, `calendar`, `time`, or `period`. `config.format` accepts `locale`, `iso`, `dmy`, or `mdy` for date input. Calendar ranges can be typed with an en dash or a comma between dates. Set `config.options.inline` to keep the panel visible.
+
+```ts
+import { createDatePickerInput, createPeriodPicker } from '@shelamkoff/date-picker'
+
+const date = createDatePickerInput(dateHost, {
+  label: 'Date', format: 'dmy', value: new Date(1995, 3, 2),
+  options: { loop: true, visibleRows: 5, enableTime: true },
+})
+const month = createPeriodPicker(monthHost, {
+  precision: 'month', view: 'calendar', value: '2026-11',
+})
+```
+
+`createPeriodPicker` accepts `view: 'calendar' | 'wheel'`. Choose `precision: 'month'` for `YYYY-MM` or `precision: 'year'` for `YYYY`. In the month grid, the year caption opens the year grid. The `min` and `max` options use the same format as the value. Wheel views in `DatePicker`, `TimePicker` and `createPeriodPicker` accept `visibleRows` (odd counts from 3 to 15, default 3) and `loop`.
 
 ## Run the demo locally
 

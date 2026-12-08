@@ -12,10 +12,14 @@ import {
   type MonthDisplay,
 } from '../core/index.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
-import { WheelColumn, type WheelItem } from './WheelColumn.js'
+import { normalizeVisibleItems, WheelColumn, type WheelItem } from './WheelColumn.js'
 
 export interface DatePickerWidgetOptions extends DatePickerOptions {
   readonly value?: Date | null
+  readonly inline?: boolean
+  readonly timeOnly?: boolean
+  readonly precision?: 'day' | 'month' | 'year'
+  readonly visibleRows?: number
   readonly locale?: string
   readonly monthDisplay?: MonthDisplay
   readonly formatMonth?: ((month: number, locale: string) => string) | null
@@ -43,6 +47,10 @@ export interface DatePickerWidgetOptions extends DatePickerOptions {
 }
 
 interface ViewOptions {
+  inline: boolean
+  timeOnly: boolean
+  precision: 'day' | 'month' | 'year'
+  visibleRows: number
   locale: string
   monthDisplay: MonthDisplay
   formatMonth: ((month: number, locale: string) => string) | null
@@ -143,7 +151,8 @@ export class DatePicker {
     this.host = host
     this.#document = ownerDocument
     this.#view = resolveViewOptions(null, options)
-    this.#controller = new DatePickerController(options, options.value ?? null)
+    this.#controller = new DatePickerController(this.#view.timeOnly ? { ...options, enableTime: true } : options, options.value ?? null)
+    if (this.#view.inline) this.#controller.open()
 
     const id = nextPickerId(this.#document)
     this.#valueId = `sdp-value-${id}`
@@ -151,6 +160,7 @@ export class DatePicker {
 
     const root = this.#document.createElement('div')
     root.className = 'sdp-datepicker'
+    root.classList.toggle('sdp-datepicker--inline', this.#view.inline)
     root.dataset.sdpDatepicker = ''
     root.addEventListener('keydown', this.#handleKeydown, true)
     root.addEventListener('focusout', this.#handleFocusOut)
@@ -158,6 +168,7 @@ export class DatePicker {
 
     const control = this.#document.createElement('div')
     control.className = 'sdp-datepicker__control'
+    control.hidden = this.#view.inline
     root.append(control)
 
     const trigger = this.#document.createElement('button')
@@ -192,8 +203,8 @@ export class DatePicker {
     const popover = this.#document.createElement('div')
     popover.id = this.#popoverId
     popover.className = 'sdp-datepicker__popover'
-    popover.setAttribute('role', 'dialog')
-    popover.setAttribute('aria-modal', 'false')
+    popover.setAttribute('role', this.#view.inline ? 'group' : 'dialog')
+    if (!this.#view.inline) popover.setAttribute('aria-modal', 'false')
     root.append(popover)
     this.#popover = popover
 
@@ -214,6 +225,9 @@ export class DatePicker {
     this.#monthWheel = this.#createWheel(this.#view.monthLabel, '5.5rem', 'month')
     this.#yearWheel = this.#createWheel(this.#view.yearLabel, '4.5rem', 'year')
     columns.append(this.#dayWheel.element, this.#monthWheel.element, this.#yearWheel.element)
+    this.#dayWheel.element.hidden = this.#view.timeOnly || this.#view.precision !== 'day'
+    this.#monthWheel.element.hidden = this.#view.timeOnly || this.#view.precision === 'year'
+    this.#yearWheel.element.hidden = this.#view.timeOnly
 
     const timeSeparator = this.#document.createElement('div')
     timeSeparator.className = 'sdp-datepicker__time-separator'
@@ -244,7 +258,15 @@ export class DatePicker {
     nowText.className = 'sdp-datepicker__now-label'
     nowButton.append(nowText)
     nowButton.addEventListener('click', this.#handleNowClick)
-    popover.append(nowButton)
+    const actions = this.#document.createElement('div')
+    actions.className = 'sdp-datepicker__actions'
+    actions.append(nowButton)
+    if (this.#view.inline) {
+      clearButton.className = 'sdp-datepicker__now'
+      clearIcon.className = 'sdp-datepicker__now-icon'
+      actions.append(clearButton)
+    }
+    popover.append(actions)
     this.#nowButton = nowButton
 
     this.#setWheelsInteractive(false)
@@ -256,6 +278,7 @@ export class DatePicker {
       throw error
     }
     host.append(root)
+    if (this.#view.inline) this.#recenterOpenWheels()
   }
 
   get value(): Date | null {
@@ -299,6 +322,10 @@ export class DatePicker {
     }
 
     const nextView = resolveViewOptions(this.#view, options)
+    if (nextView.inline !== this.#view.inline || nextView.timeOnly !== this.#view.timeOnly || nextView.precision !== this.#view.precision) {
+      throw new RangeError('inline, timeOnly and precision cannot be changed after construction')
+    }
+    if (nextView.timeOnly && options.enableTime === false) options = { ...options, enableTime: true }
     const hasValue = hasOwn(options, 'value') && options.value !== undefined
     const hasCoreOptions = CORE_OPTION_KEYS.some(key => options[key] !== undefined)
 
@@ -311,7 +338,7 @@ export class DatePicker {
       if (current.isOpen) candidate.open(current.draft)
       if (hasValue) candidate.configure(options, { value: options.value ?? null })
       else if (hasCoreOptions) candidate.setOptions(options)
-      if (nextView.disabled) candidate.close()
+      if (nextView.disabled && !nextView.inline) candidate.close()
       prepared = this.#prepareRender(candidate, nextView)
     }
     if (this.#destroyed || revision !== this.#mutationRevision) return
@@ -323,13 +350,13 @@ export class DatePicker {
     }
 
     this.#view = nextView
-    if (this.#view.disabled && this.#controller.isOpen) this.#controller.close()
+    if (this.#view.disabled && !this.#view.inline && this.#controller.isOpen) this.#controller.close()
     if (this.#render(prepared, revision) && (hasValue || hasCoreOptions)) this.#recenterOpenWheels()
   }
 
   open(): void {
     this.#assertAlive()
-    if (this.#view.disabled) return
+    if (this.#view.disabled || this.#view.inline) return
 
     this.#cancelWheelGestures()
     if (!this.#mutateAndRender(() => this.#controller.open()).rendered) return
@@ -338,12 +365,12 @@ export class DatePicker {
     this.#queuePopoverPosition()
 
     queueMicrotask(() => {
-      if (!this.#destroyed && this.#controller.isOpen) this.#dayWheel.focus()
+      if (!this.#destroyed && this.#controller.isOpen) this.#firstWheel().focus()
     })
   }
 
   close(): void {
-    if (this.#destroyed) return
+    if (this.#destroyed || this.#view.inline) return
     this.#setWheelsInteractive(false)
     this.#mutateAndRender(() => this.#controller.close())
   }
@@ -363,18 +390,18 @@ export class DatePicker {
     this.#setWheelsInteractive(false)
     const { rendered } = this.#mutateAndRender(() => {
       this.#controller.clear()
-      this.#controller.close()
+      if (!this.#view.inline) this.#controller.close()
     })
     if (!rendered) return
     this.#publishChange(null, 'clear')
 
     queueMicrotask(() => {
-      if (this.#destroyed || !restoreFocus || this.#controller.isOpen) return
+      if (this.#destroyed || !restoreFocus || (!this.#view.inline && this.#controller.isOpen)) return
       const active = activeElementFor(this.element)
       const focusFellBack = active == null
         || active === this.#document.body
         || active === this.#document.documentElement
-      if (focusFellBack || (isNodeLike(active) && this.element.contains(active))) this.#trigger.focus()
+      if (focusFellBack || (isNodeLike(active) && this.element.contains(active))) this.focus()
     })
   }
 
@@ -392,7 +419,14 @@ export class DatePicker {
 
   focus(): void {
     this.#assertAlive()
-    this.#trigger.focus()
+    if (this.#view.inline) this.#firstWheel().focus()
+    else this.#trigger.focus()
+  }
+
+  #firstWheel(): WheelColumn {
+    if (this.#view.timeOnly) return this.#hourWheel
+    if (this.#view.precision === 'month') return this.#monthWheel
+    return this.#view.precision === 'year' ? this.#yearWheel : this.#dayWheel
   }
 
   destroy(): void {
@@ -570,6 +604,7 @@ export class DatePicker {
     this.#yearWheel.setLoop(this.#view.loop)
     this.#hourWheel.setLoop(this.#view.loop)
     this.#minuteWheel.setLoop(this.#view.loop)
+    for (const wheel of [this.#dayWheel, this.#monthWheel, this.#yearWheel, this.#hourWheel, this.#minuteWheel]) wheel.setVisibleItems(this.#view.visibleRows)
 
     if (snapshot && items) {
       this.#monthWheel.element.style.width = monthWheelWidth(this.#view)
@@ -580,7 +615,7 @@ export class DatePicker {
       this.#minuteWheel.setItems(items.minute, snapshot.parts.minute)
 
       const showTime = snapshot.options.enableTime
-      this.#timeSeparator.hidden = !showTime
+      this.#timeSeparator.hidden = !showTime || this.#view.timeOnly
       this.#hourWheel.element.hidden = !showTime
       this.#colon.hidden = !showTime
       this.#minuteWheel.element.hidden = !showTime
@@ -596,11 +631,12 @@ export class DatePicker {
     const nowText = this.#nowButton.querySelector<HTMLElement>('.sdp-datepicker__now-label')
     if (nowText) nowText.textContent = this.#view.nowLabel
 
-    if (open) {
-      if (!this.#wheelsInteractive) {
-        this.#setWheelsInteractive(true)
-        this.#recenterOpenWheels()
-      }
+    if (open && !this.#view.disabled && !this.#wheelsInteractive) {
+      this.#setWheelsInteractive(true)
+      this.#recenterOpenWheels()
+    } else if (this.#view.disabled && this.#wheelsInteractive) this.#setWheelsInteractive(false)
+
+    if (open && !this.#view.inline) {
       this.#attachDocumentPointer()
       this.#attachViewportListeners()
     }
@@ -639,7 +675,7 @@ export class DatePicker {
   }
 
   #queuePopoverPosition(): void {
-    if (this.#positionFramePending || !this.#controller.isOpen || this.#destroyed) return
+    if (this.#view.inline || this.#positionFramePending || !this.#controller.isOpen || this.#destroyed) return
     this.#positionFramePending = true
     const frame = this.#document.defaultView?.requestAnimationFrame
     const callback = (): void => {
@@ -696,7 +732,7 @@ export class DatePicker {
   #handleNowClick = (): void => this.selectNow()
 
   #handleKeydown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || !this.#controller.isOpen) return
+    if (this.#view.inline || event.key !== 'Escape' || !this.#controller.isOpen) return
     event.preventDefault()
     event.stopPropagation()
     this.close()
@@ -736,7 +772,7 @@ export class DatePicker {
   }
 
   #handleFocusOut = (): void => {
-    if (this.#controller.isOpen) this.#scheduleFocusCheck()
+    if (!this.#view.inline && this.#controller.isOpen) this.#scheduleFocusCheck()
   }
 
   #handleDocumentPointerDown = (event: PointerEvent): void => {
@@ -809,6 +845,10 @@ function resolveViewOptions(
   const monthDisplay = resolveMonthDisplay(patch.monthDisplay ?? previous?.monthDisplay ?? 'short')
 
   return {
+    inline: patch.inline ?? previous?.inline ?? false,
+    timeOnly: patch.timeOnly ?? previous?.timeOnly ?? false,
+    precision: patch.precision ?? previous?.precision ?? 'day',
+    visibleRows: normalizeVisibleItems(patch.visibleRows ?? previous?.visibleRows),
     locale,
     monthDisplay,
     formatMonth,

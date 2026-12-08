@@ -1,0 +1,78 @@
+import test, { after, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { expect } from '@playwright/test'
+import { launchTestBrowser } from './browser-support.mjs'
+
+let browser, url, page
+before(async () => {
+  const env = await launchTestBrowser()
+  browser = env.browser
+  url = env.url
+  page = await browser.newPage({ viewport: { width: 1200, height: 900 }, timezoneId: 'UTC' })
+  await page.goto(url)
+  await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto' })
+})
+after(async () => { await browser?.close() })
+
+test('two-month range shares selection and period navigation, then releases its owned subtree', async () => {
+  await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    host.id = 'extended-calendar'
+    host.style.width = '720px'
+    const keep = document.createElement('span')
+    keep.textContent = 'Keep'
+    host.append(keep)
+    document.body.append(host)
+    window.extendedCalendar = new CalendarDatePicker(host, {
+      mode: 'range', inline: true, months: 2, monthYearNavigation: true,
+      locale: 'en-US', now: () => new Date(2026, 11, 15, 12),
+    })
+  })
+  const host = page.locator('#extended-calendar')
+  await expect(host.locator('.sdp-calendar__grid--next')).toBeVisible()
+  await expect(host.locator('.sdp-calendar__caption')).toContainText('December')
+  await expect(host.locator('.sdp-calendar__title--next')).toContainText('January')
+  await host.locator('.sdp-calendar__grid').first().locator('.sdp-calendar__day:not(.is-outside)').filter({ hasText: /^28$/ }).click()
+  const end = host.locator('.sdp-calendar__grid--next .sdp-calendar__day:not(.is-outside)').filter({ hasText: /^4$/ })
+  await end.hover()
+  await expect(host.locator('.sdp-calendar__grid--next .sdp-calendar__day.is-preview').first()).toBeVisible()
+  await end.click()
+  assert.deepEqual(await page.evaluate(() => {
+    const v = window.extendedCalendar.value
+    return [v.start.getFullYear(), v.start.getMonth()+1, v.start.getDate(), v.end.getFullYear(), v.end.getMonth()+1, v.end.getDate()]
+  }), [2026, 12, 28, 2027, 1, 4])
+  await host.locator('.sdp-calendar__caption').click()
+  await expect(host.locator('.sdp-period')).toBeVisible()
+  await host.locator('.sdp-calendar__back').click()
+  await expect(host.locator('.sdp-calendar__grid').first()).toBeVisible()
+  await host.evaluate(el => { el.style.width = '280px' })
+  await expect(host.locator('.sdp-calendar__grid--next')).toBeHidden()
+  await expect(host.locator('.sdp-calendar__grid').first()).toBeVisible()
+  await host.evaluate(el => { el.style.width = '720px' })
+  await expect(host.locator('.sdp-calendar__grid--next')).toBeVisible()
+  await page.evaluate(() => window.extendedCalendar.update({ months: 1 }))
+  await expect(host.locator('.sdp-calendar__grid--next')).toBeHidden()
+  await page.evaluate(() => window.extendedCalendar.destroy())
+  await expect(host).toHaveText('Keep')
+})
+
+test('time, period and editable input exports mount, update and clean up', async () => {
+  const result = await page.evaluate(async () => {
+    const { TimePicker, createPeriodPicker, createDatePickerInput } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const time = new TimePicker(host, { value: '09:30', minuteStep: 15, inline: true })
+    const period = createPeriodPicker(host, { value: '2026-07', precision: 'month' })
+    const input = createDatePickerInput(host, { view: 'time', value: '10:15', options: { minuteStep: 15 } })
+    time.setValue('10:45')
+    period.setValue('2026-11')
+    input.value = '11:30'
+    const values = [time.value, period.value, input.value, input.input.value]
+    input.destroy(); period.destroy(); time.destroy()
+    const children = host.childElementCount
+    host.remove()
+    return { values, children }
+  })
+  assert.deepEqual(result, { values: ['10:45', '2026-11', '11:30', '11:30'], children: 0 })
+})

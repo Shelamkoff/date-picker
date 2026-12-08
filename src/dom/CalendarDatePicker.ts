@@ -15,6 +15,7 @@ import {
 import { cloneDate, dayInterval, isValidDate } from '../core/calendar.js'
 import { createMonthFormatter, createNumberFormatter, formatDatePickerValue } from '../core/format.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
+import { PeriodPicker, type PeriodPickerOptions } from './PeriodPicker.js'
 
 export interface CalendarDatePickerOptions extends CalendarSelectionOptions {
   readonly value?: CalendarSelectionValue
@@ -26,6 +27,7 @@ export interface CalendarDatePickerOptions extends CalendarSelectionOptions {
   readonly showToday?: boolean
   readonly showOutsideDays?: boolean
   readonly showWeekNumbers?: boolean
+  readonly months?: 1 | 2
   readonly closeOnSelect?: boolean
   readonly placeholder?: string
   readonly pickerLabel?: string
@@ -33,6 +35,14 @@ export interface CalendarDatePickerOptions extends CalendarSelectionOptions {
   readonly todayLabel?: string
   readonly previousMonthLabel?: string
   readonly nextMonthLabel?: string
+  readonly monthYearNavigation?: boolean
+  readonly monthLabel?: string
+  readonly yearLabel?: string
+  readonly backToCalendarLabel?: string
+  readonly previousYearLabel?: string
+  readonly nextYearLabel?: string
+  readonly previousYearsLabel?: string
+  readonly nextYearsLabel?: string
   readonly formatValue?: ((value: CalendarSelectionValue, mode: CalendarSelectionMode) => string) | null
   readonly onChange?: ((value: CalendarSelectionValue, reason: CalendarChangeReason) => void) | null
 }
@@ -46,6 +56,7 @@ interface ViewOptions {
   readonly showToday: boolean
   readonly showOutsideDays: boolean
   readonly showWeekNumbers: boolean
+  readonly months: 1 | 2
   readonly closeOnSelect: boolean | null
   readonly placeholder: string
   readonly pickerLabel: string
@@ -53,6 +64,14 @@ interface ViewOptions {
   readonly todayLabel: string
   readonly previousMonthLabel: string
   readonly nextMonthLabel: string
+  readonly monthYearNavigation: boolean
+  readonly monthLabel: string
+  readonly yearLabel: string
+  readonly backToCalendarLabel: string
+  readonly previousYearLabel: string
+  readonly nextYearLabel: string
+  readonly previousYearsLabel: string
+  readonly nextYearsLabel: string
   readonly formatValue: ((value: CalendarSelectionValue, mode: CalendarSelectionMode) => string) | null
   readonly onChange: ((value: CalendarSelectionValue, reason: CalendarChangeReason) => void) | null
 }
@@ -63,6 +82,15 @@ interface PreparedRender {
   readonly formatted: string
   readonly todayDisabled: boolean
   readonly month: CalendarMonth | null
+  readonly nextMonth: CalendarMonth | null
+}
+
+interface PeriodNavigation {
+  picker: PeriodPicker
+  year: number
+  month: number
+  view: ViewOptions
+  constraints: CalendarSelectionOptions
 }
 
 const SELECTION_OPTION_KEYS = [
@@ -110,6 +138,7 @@ function resolveView(options: CalendarDatePickerOptions, previous?: ViewOptions)
     showToday: options.showToday ?? previous?.showToday ?? true,
     showOutsideDays: options.showOutsideDays ?? previous?.showOutsideDays ?? true,
     showWeekNumbers: options.showWeekNumbers ?? previous?.showWeekNumbers ?? false,
+    months: options.months ?? previous?.months ?? 1,
     closeOnSelect: options.closeOnSelect ?? previous?.closeOnSelect ?? null,
     placeholder: options.placeholder ?? previous?.placeholder ?? 'Select date',
     pickerLabel: options.pickerLabel ?? previous?.pickerLabel ?? 'Choose date',
@@ -117,6 +146,14 @@ function resolveView(options: CalendarDatePickerOptions, previous?: ViewOptions)
     todayLabel: options.todayLabel ?? previous?.todayLabel ?? 'Today',
     previousMonthLabel: options.previousMonthLabel ?? previous?.previousMonthLabel ?? 'Previous month',
     nextMonthLabel: options.nextMonthLabel ?? previous?.nextMonthLabel ?? 'Next month',
+    monthYearNavigation: options.monthYearNavigation ?? previous?.monthYearNavigation ?? false,
+    monthLabel: options.monthLabel ?? previous?.monthLabel ?? 'Month',
+    yearLabel: options.yearLabel ?? previous?.yearLabel ?? 'Year',
+    backToCalendarLabel: options.backToCalendarLabel ?? previous?.backToCalendarLabel ?? 'Back to calendar',
+    previousYearLabel: options.previousYearLabel ?? previous?.previousYearLabel ?? 'Previous year',
+    nextYearLabel: options.nextYearLabel ?? previous?.nextYearLabel ?? 'Next year',
+    previousYearsLabel: options.previousYearsLabel ?? previous?.previousYearsLabel ?? 'Previous years',
+    nextYearsLabel: options.nextYearsLabel ?? previous?.nextYearsLabel ?? 'Next years',
     formatValue, onChange,
   }
 }
@@ -164,9 +201,17 @@ export class CalendarDatePicker {
   #popover: HTMLDivElement
   #header: HTMLDivElement
   #monthTitle: HTMLSpanElement
+  #caption: HTMLButtonElement
+  #jump: HTMLDivElement
+  #periodHost: HTMLDivElement
+  #back: HTMLButtonElement
+  #period: PeriodNavigation | undefined
   #previous: HTMLButtonElement
   #next: HTMLButtonElement
+  #grids: HTMLDivElement
   #grid: HTMLDivElement
+  #nextGrid: HTMLDivElement
+  #nextTitle: HTMLSpanElement
   #today: HTMLButtonElement
   #footerClear: HTMLButtonElement
   #footer: HTMLDivElement
@@ -236,27 +281,46 @@ export class CalendarDatePicker {
     root.append(this.#popover)
 
     this.#header = create('div', 'sdp-calendar__header')
-    this.#previous = button('sdp-calendar__nav', '‹')
+    this.#previous = button('sdp-calendar__nav sdp-calendar__nav--previous', '')
     this.#monthTitle = create('span', 'sdp-calendar__title')
     this.#monthTitle.setAttribute('aria-live', 'polite')
     this.#monthTitle.setAttribute('aria-atomic', 'true')
-    this.#next = button('sdp-calendar__nav', '›')
+    this.#next = button('sdp-calendar__nav sdp-calendar__nav--next', '')
     this.#previous.addEventListener('click', this.#onPreviousClick)
     this.#next.addEventListener('click', this.#onNextClick)
-    this.#header.append(this.#previous, this.#monthTitle, this.#next)
+    this.#caption = button('sdp-calendar__caption', '')
+    this.#caption.setAttribute('aria-controls', `${this.#id}-period`)
+    this.#caption.setAttribute('aria-expanded', 'false')
+    this.#caption.addEventListener('click', this.#openPeriod)
+    this.#nextTitle = create('span', 'sdp-calendar__title sdp-calendar__title--next')
+    this.#header.append(this.#previous, this.#monthTitle, this.#caption, this.#nextTitle, this.#next)
     this.#popover.append(this.#header)
 
+    this.#grids = create('div', 'sdp-calendar__grids')
     this.#grid = create('div', 'sdp-calendar__grid')
-    this.#grid.setAttribute('role', 'grid')
-    this.#grid.setAttribute('aria-multiselectable', String(this.mode !== 'single'))
-    this.#grid.tabIndex = -1
-    this.#grid.addEventListener('click', this.#onGridClick)
-    this.#grid.addEventListener('keydown', this.#onGridKeydown)
-    this.#grid.addEventListener('pointerover', this.#onGridPointerOver)
-    this.#grid.addEventListener('pointerleave', this.#onGridPointerLeave)
-    this.#grid.addEventListener('focusin', this.#onGridFocusIn)
-    this.#grid.addEventListener('focusout', this.#onGridFocusOut)
-    this.#popover.append(this.#grid)
+    this.#nextGrid = create('div', 'sdp-calendar__grid sdp-calendar__grid--next')
+    for (const grid of [this.#grid, this.#nextGrid]) {
+      grid.setAttribute('role', 'grid')
+      grid.setAttribute('aria-multiselectable', String(this.mode !== 'single'))
+      grid.tabIndex = -1
+    }
+    this.#grids.addEventListener('click', this.#onGridClick)
+    this.#grids.addEventListener('keydown', this.#onGridKeydown)
+    this.#grids.addEventListener('pointerover', this.#onGridPointerOver)
+    this.#grids.addEventListener('pointerleave', this.#onGridPointerLeave)
+    this.#grids.addEventListener('focusin', this.#onGridFocusIn)
+    this.#grids.addEventListener('focusout', this.#onGridFocusOut)
+    this.#grids.append(this.#grid, this.#nextGrid)
+    this.#popover.append(this.#grids)
+
+    this.#jump = create('div', 'sdp-calendar__jump')
+    this.#jump.id = `${this.#id}-period`
+    this.#jump.hidden = true
+    this.#periodHost = create('div', 'sdp-calendar__period')
+    this.#back = button('sdp-calendar__action sdp-calendar__back', '')
+    this.#back.addEventListener('click', this.#backToCalendar)
+    this.#jump.append(this.#periodHost, this.#back)
+    this.#popover.append(this.#jump)
 
     const footer = create('div', 'sdp-calendar__footer')
     this.#footer = footer
@@ -373,7 +437,11 @@ export class CalendarDatePicker {
     })
   }
   toggle(): void { this.isOpen ? this.close() : this.open() }
-  focus(): void { this.#assertAlive(); (this.#view.inline ? this.#calendarFocusTarget() : this.#trigger).focus() }
+  focus(): void {
+    this.#assertAlive()
+    if (this.#view.inline && this.#period) this.#period.picker.focus()
+    else (this.#view.inline ? this.#calendarFocusTarget() : this.#trigger).focus()
+  }
   navigate(months: number): boolean {
     this.#assertAlive()
     if (this.#view.disabled) return false
@@ -412,14 +480,17 @@ export class CalendarDatePicker {
     this.#clear.removeEventListener('click', this.#onClearClick)
     this.#previous.removeEventListener('click', this.#onPreviousClick)
     this.#next.removeEventListener('click', this.#onNextClick)
+    this.#caption.removeEventListener('click', this.#openPeriod)
+    this.#back.removeEventListener('click', this.#backToCalendar)
+    this.#period?.picker.destroy()
     this.#today.removeEventListener('click', this.#onTodayClick)
     this.#footerClear.removeEventListener('click', this.#onClearClick)
-    this.#grid.removeEventListener('click', this.#onGridClick)
-    this.#grid.removeEventListener('keydown', this.#onGridKeydown)
-    this.#grid.removeEventListener('pointerover', this.#onGridPointerOver)
-    this.#grid.removeEventListener('pointerleave', this.#onGridPointerLeave)
-    this.#grid.removeEventListener('focusin', this.#onGridFocusIn)
-    this.#grid.removeEventListener('focusout', this.#onGridFocusOut)
+    this.#grids.removeEventListener('click', this.#onGridClick)
+    this.#grids.removeEventListener('keydown', this.#onGridKeydown)
+    this.#grids.removeEventListener('pointerover', this.#onGridPointerOver)
+    this.#grids.removeEventListener('pointerleave', this.#onGridPointerLeave)
+    this.#grids.removeEventListener('focusin', this.#onGridFocusIn)
+    this.#grids.removeEventListener('focusout', this.#onGridFocusOut)
     this.element.remove()
   }
 
@@ -456,6 +527,74 @@ export class CalendarDatePicker {
   #onClearClick = (): void => this.clear()
   #onPreviousClick = (): void => { this.navigate(-1) }
   #onNextClick = (): void => { this.navigate(1) }
+  #periodOptions(year: number, month: number): PeriodPickerOptions {
+    const { minDate, maxDate } = this.#selectionOptions
+    const periodText = (y: number, m: number) => `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`
+    return {
+      value: periodText(year, month),
+      min: minDate && minDate.getFullYear() >= 1 ? periodText(minDate.getFullYear(), minDate.getMonth() + 1) : null,
+      max: maxDate && maxDate.getFullYear() <= 9999 ? periodText(maxDate.getFullYear(), maxDate.getMonth() + 1) : null,
+      locale: this.#view.locale,
+      pickerLabel: `${this.#view.monthLabel} / ${this.#view.yearLabel}`,
+      previousLabel: this.#view.previousYearsLabel, nextLabel: this.#view.nextYearsLabel,
+      previousYearLabel: this.#view.previousYearLabel, nextYearLabel: this.#view.nextYearLabel,
+    }
+  }
+
+  #openPeriod = (): void => {
+    if (this.#destroyed || this.#view.disabled || this.#period || this.#caption.hidden) return
+    const { year, month } = this.#model
+    const picker = new PeriodPicker(this.#periodHost, {
+      ...this.#periodOptions(year, month),
+      onSelect: value => {
+        const selectedYear = Number(value.slice(0, 4))
+        const selectedMonth = Number(value.slice(5))
+        this.#closePeriod()
+        this.navigate((selectedYear - this.#model.year) * 12 + selectedMonth - this.#model.month)
+        if (!this.#destroyed) this.#calendarFocusTarget().focus()
+      },
+    })
+    this.#period = { picker, year, month, view: this.#view, constraints: this.#selectionOptions }
+    this.#back.textContent = this.#view.backToCalendarLabel
+    this.#setPeriodVisibility(true)
+    picker.focus()
+    this.#queuePosition()
+  }
+
+  #syncPeriod({ year, month }: CalendarMonth): void {
+    const period = this.#period
+    if (!period) return
+    if (year < 1 || year > 9999) {
+      const restoreFocus = this.#jump.contains(this.#activeElement())
+      this.#closePeriod()
+      if (restoreFocus) this.#calendarFocusTarget().focus()
+      return
+    }
+    if (period.year === year && period.month === month && period.view === this.#view && period.constraints === this.#selectionOptions) return
+    Object.assign(period, { year, month, view: this.#view, constraints: this.#selectionOptions })
+    this.#back.textContent = this.#view.backToCalendarLabel
+    period.picker.update(this.#periodOptions(year, month))
+  }
+
+  #setPeriodVisibility(visible: boolean): void {
+    this.#header.hidden = visible
+    this.#grids.hidden = visible
+    this.#footer.hidden = visible || (!this.#view.showToday && !this.#view.clearable)
+    this.#jump.hidden = !visible
+    this.#caption.setAttribute('aria-expanded', String(visible))
+  }
+
+  #closePeriod(): void {
+    this.#period?.picker.destroy()
+    this.#period = undefined
+    this.#setPeriodVisibility(false)
+  }
+
+  #backToCalendar = (): void => {
+    this.#closePeriod()
+    this.#caption.focus()
+    this.#queuePosition()
+  }
   #onTodayClick = (): void => this.selectToday()
 
   #onGridClick = (event: MouseEvent): void => {
@@ -464,14 +603,19 @@ export class CalendarDatePicker {
     if (!button || button.disabled) return
     const day = Number(button.dataset.dayOrdinal)
     const selected = civilOrdinalToDate(day)
-    if (!selected || !this.#applyModelAction(model => model.select(selected), { focusedDay: day, clearHover: true })) return
+    if (!selected || !this.#applyModelAction(model => {
+      const { year, month } = model
+      if (!model.select(selected)) return false
+      if (this.#nextGrid.getClientRects().length && !button.classList.contains('is-outside')) model.setMonth(year, month)
+      return true
+    }, { focusedDay: day, clearHover: true })) return
     this.#publishChange('select')
     this.#closeAfterSelection()
   }
   #dayButton(target: EventTarget | null): HTMLButtonElement | null {
     if (!target || typeof target !== 'object' || !('closest' in target)) return null
     const button = (target as Element).closest<HTMLButtonElement>('[data-day-ordinal]')
-    return button && this.#grid.contains(button) ? button : null
+    return button && this.#grids.contains(button) ? button : null
   }
   #onGridPointerOver = (event: PointerEvent): void => {
     if (this.#destroyed || this.#view.disabled || this.#view.readOnly || !this.#model.isRangePending) return
@@ -492,23 +636,27 @@ export class CalendarDatePicker {
   // Update only visual state while hovering. Replacing the DOM grid during
   // pointerover would discard the click target before pointerup.
   #refreshRangePreview(): void {
-    const month = this.#model.getMonth()
+    const months = [this.#model.getMonth()]
+    if (this.#view.months === 2) months.push(this.#model.getMonth(1))
     // A hovered cell can be reachable while the intervening range is not.
     // Remember only a preview the model accepted when staging later actions.
-    if (!month.days.some(day => day.preview)) this.#hoverDate = null
-    for (const day of month.days) {
-      const ordinal = civilDayNumber(day.year, day.month, day.day)
-      const button = this.#dayByOrdinal(ordinal)
-      if (!button) continue
-      button.classList.toggle('is-in-range', day.inRange)
-      button.classList.toggle('is-preview', day.preview)
+    if (!months.some(month => month.days.some(day => day.preview))) this.#hoverDate = null
+    for (const [index, month] of months.entries()) {
+      const grid = index === 0 ? this.#grid : this.#nextGrid
+      for (const day of month.days) {
+        const ordinal = civilDayNumber(day.year, day.month, day.day)
+        const button = grid.querySelector(`[data-day-ordinal="${ordinal}"]`)
+        if (!button) continue
+        button.classList.toggle('is-in-range', day.inRange)
+        button.classList.toggle('is-preview', day.preview)
+      }
     }
   }
   #onGridFocusIn = (event: FocusEvent): void => {
     const button = this.#dayButton(event.target)
     if (button) {
       this.#focusedDay = Number(button.dataset.dayOrdinal)
-      for (const sibling of this.#grid.querySelectorAll<HTMLButtonElement>('[data-day-ordinal]')) {
+      for (const sibling of this.#grids.querySelectorAll<HTMLButtonElement>('[data-day-ordinal]')) {
         sibling.tabIndex = sibling === button ? 0 : -1
       }
       if (!this.#view.readOnly && !this.#view.disabled && this.#model.isRangePending) {
@@ -521,9 +669,9 @@ export class CalendarDatePicker {
     if (this.#replacingGrid || !this.#model.isRangePending) return
     queueMicrotask(() => {
       if (this.#destroyed || !this.#model.isRangePending) return
-      const root = this.#grid.getRootNode() as Document | ShadowRoot
+      const root = this.#grids.getRootNode() as Document | ShadowRoot
       const active = root.activeElement ?? this.#document.activeElement
-      if (active && this.#grid.contains(active)) return
+      if (active && this.#grids.contains(active)) return
       this.#hover(null)
       this.#refreshRangePreview()
     })
@@ -576,9 +724,13 @@ export class CalendarDatePicker {
     if (next !== null) this.#focusNearest(next, direction, searchDays)
   }
   #onRootKeydown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || !this.#open) return
+    if (event.key !== 'Escape' || event.isComposing || (!this.#period && !this.#open)) return
     event.stopPropagation()
     event.preventDefault()
+    if (this.#period) {
+      if (!this.#period.picker.backToMonths()) this.#backToCalendar()
+      return
+    }
     this.close()
     this.#trigger.focus()
   }
@@ -600,6 +752,11 @@ export class CalendarDatePicker {
         const date = civilOrdinalToDate(index)
         if (!date || !this.#model.isSelectable(date)) continue
         if (this.#destroyed || revision !== this.#mutationRevision) return
+        const visible = this.#dayByOrdinal(index)
+        if (visible && !visible.disabled && !visible.classList.contains('is-outside')) {
+          visible.focus()
+          return
+        }
         const rendered = this.#applyModelAction(model =>
           model.setMonth(year, month) || (model.year === year && model.month === month),
         { focusedDay: index })
@@ -610,7 +767,10 @@ export class CalendarDatePicker {
     })
   }
   #dayByOrdinal(ordinal: number): HTMLButtonElement | null {
-    return this.#grid.querySelector<HTMLButtonElement>(`[data-day-ordinal="${ordinal}"]`)
+    const selector = `[data-day-ordinal="${ordinal}"]`
+    const first = this.#grid.querySelector<HTMLButtonElement>(selector)
+    if (!this.#nextGrid.getClientRects().length) return first
+    return this.#nextGrid.querySelector<HTMLButtonElement>(`${selector}:not(.is-outside)`) ?? first
   }
   #firstFocusableDay(): HTMLButtonElement | null {
     // The leading cells may belong to the previous month. Prefer the roving
@@ -713,13 +873,17 @@ export class CalendarDatePicker {
     const formatted = view.formatValue?.(model.value, model.mode) ?? formatDisplay(value, model.mode, view.locale)
     const todayDisabled = !view.showToday || view.disabled || view.readOnly || !model.canSelectToday()
     const month = open ? model.getMonth() : null
-    return { value, formatted, open, todayDisabled, month }
+    const nextMonth = open && view.months === 2 && model.canNavigate(1) ? model.getMonth(1) : null
+    return { value, formatted, open, todayDisabled, month, nextMonth }
   }
 
   #render(prepared?: PreparedRender, revision = this.#mutationRevision): boolean {
     const ready = prepared ?? this.#prepareRender()
     if (this.#destroyed || revision !== this.#mutationRevision) return false
-    const { value, formatted, open, todayDisabled, month } = ready
+    const { value, formatted, open, todayDisabled, month, nextMonth } = ready
+    this.#popover.classList.toggle('sdp-calendar--two-months', Boolean(nextMonth))
+    this.#nextGrid.hidden = !nextMonth
+    this.#nextTitle.hidden = !nextMonth
     this.element.classList.toggle('is-disabled', this.#view.disabled)
     this.element.classList.toggle('sdp-datepicker--inline', this.#view.inline)
     this.#control.hidden = this.#view.inline
@@ -732,6 +896,8 @@ export class CalendarDatePicker {
     this.#clear.disabled = this.#view.disabled || this.#view.readOnly
     this.#clear.setAttribute('aria-label', this.#view.clearLabel)
     this.#popover.hidden = !open
+    this.#popover.setAttribute('role', this.#view.inline ? 'group' : 'dialog')
+    if (this.#view.inline) this.#popover.removeAttribute('aria-modal')
     this.#popover.setAttribute('aria-label', this.#view.pickerLabel)
     this.#previous.setAttribute('aria-label', this.#view.previousMonthLabel)
     this.#next.setAttribute('aria-label', this.#view.nextMonthLabel)
@@ -740,11 +906,16 @@ export class CalendarDatePicker {
     this.#today.textContent = this.#view.todayLabel
     this.#today.hidden = !this.#view.showToday
     this.#today.disabled = todayDisabled
-    this.#footer.hidden = !this.#view.showToday && !this.#view.clearable
+    if (this.#period && (!open || this.#view.disabled || !this.#view.monthYearNavigation)) this.#closePeriod()
+    this.#footer.hidden = Boolean(this.#period || (!this.#view.showToday && !this.#view.clearable))
     this.#footerClear.textContent = this.#view.clearLabel
     this.#footerClear.hidden = !this.#view.clearable
     this.#footerClear.disabled = this.#view.disabled || this.#view.readOnly || !hasSelection(value, this.mode)
-    if (month) this.#renderGrid(month)
+    if (month) {
+      this.#renderMonths(month, nextMonth)
+      if (this.#destroyed || revision !== this.#mutationRevision) return false
+      this.#syncPeriod(month)
+    }
     if (this.#destroyed || revision !== this.#mutationRevision) return false
     if (this.#open) { this.#attachListeners(); this.#queuePosition() }
     else { this.#detachListeners(); this.#popover.style.removeProperty('transform') }
@@ -752,14 +923,17 @@ export class CalendarDatePicker {
     return true
   }
 
-  #renderGrid(month: CalendarMonth): void {
-    this.#grid.classList.toggle('has-week-numbers', this.#view.showWeekNumbers)
+  #renderMonths(month: CalendarMonth, next: CalendarMonth | null): void {
     const monthName = createMonthFormatter(this.#view.locale, 'long')(month.month)
     const numberLabel = createNumberFormatter(this.#view.locale, 1, false)
     const title = `${monthName} ${numberLabel(month.year)}`
     if (this.#monthTitle.textContent !== title) this.#monthTitle.textContent = title
-    this.#grid.setAttribute('aria-label', `${monthName} ${month.year}`)
-    if (this.#focusedDay === null || !month.days.some(day =>
+    const quickNavigation = this.#view.monthYearNavigation && month.year >= 1 && month.year <= 9999
+    this.#caption.hidden = !quickNavigation
+    this.#caption.disabled = this.#view.disabled
+    this.#monthTitle.classList.toggle('sdp-calendar__title--sr-only', quickNavigation)
+    this.#caption.textContent = title
+    if (this.#focusedDay === null || ![...month.days, ...(next?.days ?? [])].some(day =>
       !day.disabled && civilDayNumber(day.year, day.month, day.day) === this.#focusedDay
     )) {
       const preferred = month.days.find(day => day.selected && !day.disabled && !day.outside)
@@ -767,6 +941,28 @@ export class CalendarDatePicker {
         ?? month.days.find(day => !day.disabled)
       this.#focusedDay = preferred ? civilDayNumber(preferred.year, preferred.month, preferred.day) : null
     }
+    const active = this.#activeElement()
+    const ordinal = active && this.#grids.contains(active) ? Number((active as HTMLElement).dataset.dayOrdinal) : NaN
+    this.#replacingGrid = true
+    try {
+      this.#renderGrid(month, this.#grid, title)
+      if (next) {
+        const nextTitle = `${createMonthFormatter(this.#view.locale, 'long')(next.month)} ${numberLabel(next.year)}`
+        this.#nextTitle.textContent = nextTitle
+        this.#renderGrid(next, this.#nextGrid, nextTitle)
+      } else this.#nextGrid.replaceChildren()
+      if (Number.isFinite(ordinal)) {
+        const previous = this.#dayByOrdinal(ordinal)
+        const target = previous && !previous.disabled ? previous : this.#calendarFocusTarget()
+        target.focus({ preventScroll: true })
+      }
+    } finally { this.#replacingGrid = false }
+  }
+
+  #renderGrid(month: CalendarMonth, grid: HTMLDivElement, title: string): void {
+    grid.classList.toggle('has-week-numbers', this.#view.showWeekNumbers)
+    grid.setAttribute('aria-label', title)
+    const numberLabel = createNumberFormatter(this.#view.locale, 1, false)
     const fragment = this.#document.createDocumentFragment()
     const weekdays = this.#document.createElement('div')
     weekdays.className = 'sdp-calendar__weekdays'
@@ -803,10 +999,6 @@ export class CalendarDatePicker {
     // calendar (e.g. Buddhist in th-TH or Persian in fa-IR). Accessible labels
     // must describe the same civil day that is displayed in the grid.
     const labelFormatter = new Intl.DateTimeFormat(this.#view.locale, { dateStyle: 'full', calendar: 'gregory' })
-    const root = this.#grid.getRootNode()
-    const active = 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : this.#document.activeElement
-    const restoreFocus = active !== null && this.#grid.contains(active)
-    const activeOrdinal = restoreFocus ? Number((active as HTMLElement).dataset.dayOrdinal) : null
     for (let rowIndex = 0; rowIndex < month.days.length; rowIndex += 7) {
       const row = this.#document.createElement('div')
       row.className = 'sdp-calendar__week'
@@ -831,18 +1023,7 @@ export class CalendarDatePicker {
       }
       fragment.append(row)
     }
-    // Replacing a focused day button emits focusout; that is not an external
-    // focus transition and must not dismiss a pending date range.
-    this.#replacingGrid = true
-    try {
-      this.#grid.replaceChildren(fragment)
-      if (restoreFocus && activeOrdinal !== null) {
-        const previous = this.#dayByOrdinal(activeOrdinal)
-        const target = previous && !previous.disabled ? previous : this.#calendarFocusTarget()
-        target.focus({ preventScroll: true })
-      }
-    }
-    finally { this.#replacingGrid = false }
+    grid.replaceChildren(fragment)
   }
 
   #renderDay(day: CalendarDay, formatter: Intl.DateTimeFormat, numberLabel: (value: number) => string): HTMLElement {
@@ -860,9 +1041,11 @@ export class CalendarDatePicker {
     const ordinal = civilDayNumber(day.year, day.month, day.day)
     element.dataset.dayOrdinal = String(ordinal)
     // Read-only dates remain focusable for keyboard navigation and screen readers.
-    element.disabled = day.disabled || this.#view.disabled
+    const duplicate = day.outside && this.#view.months === 2
+    element.disabled = day.disabled || this.#view.disabled || duplicate
+    if (duplicate) element.setAttribute('aria-hidden', 'true')
     if (this.#view.readOnly) element.setAttribute('aria-disabled', 'true')
-    element.tabIndex = this.#focusedDay === ordinal ? 0 : -1
+    element.tabIndex = !duplicate && this.#focusedDay === ordinal ? 0 : -1
     element.classList.toggle('is-outside', day.outside)
     element.classList.toggle('is-today', day.today)
     element.classList.toggle('is-selected', day.selected)

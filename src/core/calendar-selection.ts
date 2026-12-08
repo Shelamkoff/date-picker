@@ -534,9 +534,12 @@ export class CalendarSelectionController {
     this.#emit({ type: 'state', reason: 'hover' })
   }
 
-  getMonth(): CalendarMonth {
-    const year = this.#year
-    const month = this.#month
+  /** Return an adjacent month snapshot without mutating the viewed month or selection. */
+  getMonth(offset = 0): CalendarMonth {
+    if (!Number.isSafeInteger(offset)) throw new RangeError('Month offset must be a safe integer')
+    const { year, month } = offset === 0
+      ? { year: this.#year, month: this.#month }
+      : shiftCalendarMonth(this.#year, this.#month, offset)
     const first = civilDayNumber(year, month, 1)
     const lead = (civilWeekday(first) - this.#options.weekStartsOn + 7) % 7
     const count = this.#options.fixedWeeks ? 42 : Math.ceil((lead + daysInMonth(year, month)) / 7) * 7
