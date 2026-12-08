@@ -32,9 +32,13 @@ export function formatDatePickerValue(
   locale = 'en-US',
 ): string {
   const era = Date.prototype.getFullYear.call(value) <= 0
-  const key = `${locale}|${enableTime ? 'time' : 'date'}|${era ? 'era' : 'common'}`
+  // The host zone can change during the lifetime of a Node process or page.
+  // Cache a formatter only for its actual zone, not its creation environment.
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+  const key = JSON.stringify([locale, enableTime, era, timeZone])
   const formatter = cached(dateFormatterCache, key, () => new Intl.DateTimeFormat(locale, {
     calendar: 'gregory',
+    timeZone,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -50,11 +54,9 @@ export function createMonthFormatter(
 ): (month: number) => string {
   const key = `${locale}|${display}`
   const labels = cached(monthLabelCache, key, () => {
-    const formatter = new Intl.DateTimeFormat(locale, { calendar: 'gregory', month: display })
+    const formatter = new Intl.DateTimeFormat(locale, { calendar: 'gregory', month: display, timeZone: 'UTC' })
     return Array.from({ length: 12 }, (_, index) => {
-      const date = new Date(0)
-      date.setFullYear(2000, index, 1)
-      date.setHours(12, 0, 0, 0)
+      const date = new Date(Date.UTC(2000, index, 1, 12))
       const raw = formatter.format(date)
       if (display === 'numeric' || display === '2-digit') return raw
       const label = raw.replace(/\.$/, '')
