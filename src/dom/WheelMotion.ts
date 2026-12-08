@@ -2,7 +2,7 @@ export type WheelMotionPhase = 'idle' | 'moving' | 'snapping'
 
 export interface WheelMotionOptions {
   readonly write: (position: number) => void
-  readonly requestFrame: (callback: FrameRequestCallback) => void
+  readonly requestFrame: (callback: FrameRequestCallback) => void | (() => void)
   readonly responseTime?: number
   readonly epsilon?: number
   readonly reducedMotion?: boolean
@@ -19,7 +19,7 @@ interface Completion {
  */
 export class WheelMotion {
   #write: (position: number) => void
-  #requestFrame: (callback: FrameRequestCallback) => void
+  #requestFrame: WheelMotionOptions['requestFrame']
   #responseTime: number
   #epsilon: number
   #reducedMotion: boolean
@@ -29,6 +29,7 @@ export class WheelMotion {
   #animationToken = 0
   #lastFrame = 0
   #framePending = false
+  #cancelFrame: (() => void) | undefined
   #phase: WheelMotionPhase = 'idle'
   #completion: Completion | null = null
 
@@ -134,19 +135,36 @@ export class WheelMotion {
     this.#generation += 1
     this.#animationToken += 1
     this.#lastFrame = 0
-    this.#framePending = false
+    this.#releaseFrame()
     this.#phase = 'idle'
     this.#completion = null
   }
 
+  #releaseFrame(): void {
+    this.#framePending = false
+    const cancel = this.#cancelFrame
+    this.#cancelFrame = undefined
+    cancel?.()
+  }
+
   #ensureAnimation(): void {
     if (this.#framePending) return
+    this.#queueFrame(++this.#animationToken)
+  }
+
+  #queueFrame(token: number): void {
     this.#framePending = true
-    const token = ++this.#animationToken
-    this.#requestFrame(timestamp => {
+    const cancel = this.#requestFrame(timestamp => {
+      // A scheduler without cancellation may still deliver an old frame.
+      // It must not clear the pending flag of the new animation.
+      if (token !== this.#animationToken) return
       this.#framePending = false
+      this.#cancelFrame = undefined
       this.#animate(token, timestamp)
     })
+    if (this.#framePending && token === this.#animationToken) {
+      this.#cancelFrame = typeof cancel === 'function' ? cancel : undefined
+    }
   }
 
   #animate(token: number, timestamp: number): void {
@@ -166,18 +184,14 @@ export class WheelMotion {
     const interpolation = 1 - Math.exp(-elapsed / this.#responseTime)
     this.#position += distance * interpolation
     this.#write(this.#position)
-    this.#framePending = true
-    this.#requestFrame(nextTimestamp => {
-      this.#framePending = false
-      this.#animate(token, nextTimestamp)
-    })
+    if (token === this.#animationToken && !this.#framePending && this.#phase !== 'idle') this.#queueFrame(token)
   }
 
   #finishImmediately(): void {
     const completion = this.#completion
     this.#animationToken += 1
     this.#lastFrame = 0
-    this.#framePending = false
+    this.#releaseFrame()
     this.#position = this.#target
     this.#write(this.#position)
     this.#phase = 'idle'

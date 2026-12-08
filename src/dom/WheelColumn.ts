@@ -46,6 +46,8 @@ export class WheelColumn {
   #inputBuffer = ''
   #inputPreviewIndex = -1
   #writeGeneration = 0
+  #writing = false
+  #cancelWriteFrame: (() => void) | undefined
   #interactive = false
   #destroyed = false
   #motionPreference: MediaQueryList | null = null
@@ -180,6 +182,9 @@ export class WheelColumn {
     this.#clearSettleTimer()
     this.#motion.cancel()
     this.#writeGeneration += 1
+    this.#cancelWriteFrame?.()
+    this.#cancelWriteFrame = undefined
+    this.#writing = false
   }
 
   recenter(): void {
@@ -301,9 +306,14 @@ export class WheelColumn {
     if (this.#destroyed) return
     const physical = this.#normalizePhysicalPosition(position)
     const generation = ++this.#writeGeneration
+    this.#cancelWriteFrame?.()
+    this.#writing = true
     this.element.scrollTop = physical
-    this.#requestFrame(() => {
-      if (this.#writeGeneration === generation) this.#writeGeneration = 0
+    this.#cancelWriteFrame = this.#requestFrame(() => {
+      if (this.#writeGeneration === generation) {
+        this.#writing = false
+        this.#cancelWriteFrame = undefined
+      }
     })
   }
 
@@ -361,13 +371,15 @@ export class WheelColumn {
     })
   }
 
-  #requestFrame(callback: FrameRequestCallback): void {
-    const frame = this.#document.defaultView?.requestAnimationFrame
-    if (typeof frame === 'function') {
-      frame.call(this.#document.defaultView, callback)
-      return
+  #requestFrame(callback: FrameRequestCallback): () => void {
+    const view = this.#document.defaultView
+    if (view && typeof view.requestAnimationFrame === 'function') {
+      const id = view.requestAnimationFrame(callback)
+      return () => view.cancelAnimationFrame(id)
     }
-    queueMicrotask(() => callback(0))
+    let active = true
+    queueMicrotask(() => { if (active) callback(0) })
+    return () => { active = false }
   }
 
   #clearSettleTimer(): void {
@@ -417,7 +429,7 @@ export class WheelColumn {
   }
 
   #handleScroll = (): void => {
-    if (!this.#interactive || this.#destroyed || this.#motion.isMoving || this.#writeGeneration !== 0) return
+    if (!this.#interactive || this.#destroyed || this.#motion.isMoving || this.#writing) return
 
     const current = this.element.scrollTop
     const virtual = this.#physicalToVirtual(current, this.#motion.position)

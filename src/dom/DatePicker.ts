@@ -137,6 +137,7 @@ export class DatePicker {
   #releasePointerDown: (() => void) | null = null
   #viewportListening = false
   #positionFramePending = false
+  #cancelPositionFrame: (() => void) | undefined
   #focusCheckTimer: ReturnType<typeof setTimeout> | undefined
   #internalPointerId: number | null = null
   #destroyed = false
@@ -679,13 +680,21 @@ export class DatePicker {
   #queuePopoverPosition(): void {
     if (this.#view.inline || this.#positionFramePending || !this.#controller.isOpen || this.#destroyed) return
     this.#positionFramePending = true
-    const frame = this.#document.defaultView?.requestAnimationFrame
+    const view = this.#document.defaultView
+    let active = true
     const callback = (): void => {
+      if (!active) return
       this.#positionFramePending = false
+      this.#cancelPositionFrame = undefined
       this.#positionPopover()
     }
-    if (typeof frame === 'function') frame.call(this.#document.defaultView, callback)
-    else queueMicrotask(callback)
+    if (view && typeof view.requestAnimationFrame === 'function') {
+      const id = view.requestAnimationFrame(callback)
+      this.#cancelPositionFrame = () => { active = false; view.cancelAnimationFrame(id) }
+    } else {
+      this.#cancelPositionFrame = () => { active = false }
+      queueMicrotask(callback)
+    }
   }
 
   #positionPopover(): void {
@@ -819,6 +828,9 @@ export class DatePicker {
   }
 
   #detachViewportListeners(): void {
+    this.#cancelPositionFrame?.()
+    this.#cancelPositionFrame = undefined
+    this.#positionFramePending = false
     const window = this.#document.defaultView
     if (!window || !this.#viewportListening) return
     window.removeEventListener('resize', this.#handleViewportChange)
