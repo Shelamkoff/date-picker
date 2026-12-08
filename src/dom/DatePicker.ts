@@ -743,7 +743,7 @@ export class DatePicker {
   #handleNowClick = (): void => this.selectNow()
 
   #handleKeydown = (event: KeyboardEvent): void => {
-    if (this.#view.inline || event.key !== 'Escape' || !this.#controller.isOpen) return
+    if (event.defaultPrevented || event.isComposing || this.#view.inline || event.key !== 'Escape' || !this.#controller.isOpen) return
     event.preventDefault()
     event.stopPropagation()
     this.close()

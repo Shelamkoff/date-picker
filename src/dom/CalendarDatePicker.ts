@@ -772,7 +772,7 @@ export class CalendarDatePicker {
     if (next !== null) this.#focusNearest(next, direction, searchDays)
   }
   #onRootKeydown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || event.isComposing || (!this.#period && !this.#open)) return
+    if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || (!this.#period && !this.#open)) return
     event.stopPropagation()
     event.preventDefault()
     if (this.#period) {

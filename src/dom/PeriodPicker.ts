@@ -119,7 +119,7 @@ export class PeriodPicker {
     this.#clear = this.#button('sdp-calendar__action sdp-period__clear', '', () => this.#commit(null, 'clear'))
     root.append(header, this.#grid, this.#clear)
     root.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.isComposing || !this.backToMonths()) return
+      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || !this.backToMonths()) return
       event.preventDefault()
       event.stopPropagation()
     }, { signal: this.#events.signal })

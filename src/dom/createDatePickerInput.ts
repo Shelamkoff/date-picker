@@ -196,7 +196,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   element.addEventListener('pointerdown', bindEventRoot, listen)
   input.addEventListener('blur', event => { if (!open && !element.contains(event.relatedTarget as Node | null)) commit() }, listen)
   input.addEventListener('keydown', event => {
-    if (event.isComposing) return
+    if (event.defaultPrevented || event.isComposing) return
     if (event.key === 'ArrowDown' || (event.key === 'Enter' && !dirty)) {
       event.preventDefault(); show(); widget.focus()
     } else if (event.key === 'Enter') {
@@ -204,7 +204,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     }
   }, listen)
   element.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.isComposing || (!open && !dirty)) return
+    if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || (!open && !dirty)) return
     event.preventDefault(); event.stopPropagation(); revision++; sync(widget.value); close(); input.focus({ preventScroll: true })
   }, listen)
   const outside = (_event: Event, inside: boolean) => { if (!destroyed && !inside) { commit(); close() } }
