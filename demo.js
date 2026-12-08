@@ -18,7 +18,7 @@ const mountSetting = (id, label, options, apply) => mountSelect(byId(id), {
   },
 })
 const calendarValueText = value => {
-  if (value instanceof Date) return value.toLocaleDateString();
+  if (value instanceof Date) return formatDateText(value, 'iso');
   if (Array.isArray(value)) return value.map(calendarValueText).join(', ') || '[]';
   if (value && typeof value === 'object') return (value.start ? calendarValueText(value.start) : '—') + ' → ' + (value.end ? calendarValueText(value.end) : '…');
   return 'null';

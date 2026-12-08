@@ -100,6 +100,7 @@ try {
       await page.screenshot({ path: `${output}/${width}-${theme}-popup.png` })
       await page.keyboard.press('Escape')
       await page.locator('#playground').scrollIntoViewIfNeeded()
+      await page.locator('#opt-inline').uncheck()
       await page.locator('#playground-picker .sdp-datepicker__trigger').click()
       await page.locator('#playground-picker .sdp-datepicker__popover').waitFor({ state: 'visible' })
       await page.waitForTimeout(150)

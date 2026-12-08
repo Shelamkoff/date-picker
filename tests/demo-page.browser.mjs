@@ -29,6 +29,26 @@ test('Graphite demo uses real Palm UI controls and every selection family works'
 
     const output = 'layout-audit/' + (process.env.BROWSER ?? 'chromium')
     mkdirSync(output, { recursive: true })
+    // Inspect the actual scrollport, not just the committed value or a
+    // full-page screenshot that may rasterize offscreen wheel content.
+    for (const [selector, value] of [
+      ['#time-demo .sdp-wheel[aria-label="Hours"]', '9'],
+      ['#time-demo .sdp-wheel[aria-label="Minutes"]', '30'],
+      ['#year-demo .sdp-wheel[aria-label="Year"]', '2026'],
+      ['#playground-picker .sdp-wheel[aria-label="Minutes"]', '30'],
+    ]) {
+      const wheel = page.locator(selector)
+      await wheel.scrollIntoViewIfNeeded()
+      await expect.poll(() => wheel.evaluate(element => {
+        const selected = element.querySelector('[role="option"][aria-selected="true"]')
+        const view = element.getBoundingClientRect()
+        const row = selected?.getBoundingClientRect()
+        return row ? { value: selected.dataset.value, centered: Math.abs(row.top + row.height / 2 - view.top - view.height / 2) <= 1 } : null
+      })).toEqual({ value, centered: true })
+    }
+    await page.locator('#more-pickers').scrollIntoViewIfNeeded()
+    await page.screenshot({path: output + '/graphite-periods.png'})
+    await page.evaluate(() => window.scrollTo(0, 0))
     await page.screenshot({path: output + '/graphite-desktop.png', fullPage:true})
     const selection = page.getByRole('combobox', { name: 'Selection', exact: true })
     await selection.focus()
@@ -43,6 +63,7 @@ test('Graphite demo uses real Palm UI controls and every selection family works'
     await expect(page.locator('#cal-months')).toBeDisabled()
     await chooseDemoOption(page,'cal-mode','Range')
     await expect(page.locator('#cal-months')).toBeEnabled()
+    await page.locator('#cal-inline').uncheck()
     await page.locator('#cal-inline').focus()
     await page.keyboard.press('Space')
     await expect(page.locator('#cal-inline')).toBeChecked()
