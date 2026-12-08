@@ -76,3 +76,31 @@ test('time, period and editable input exports mount, update and clean up', async
   })
   assert.deepEqual(result, { values: ['10:45', '2026-11', '11:30', '11:30'], children: 0 })
 })
+
+test('responsive calendar repairs the roving tab stop when the focused second month collapses', async () => {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 }, timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      host.style.width = '620px'
+      document.body.prepend(host)
+      const picker = new CalendarDatePicker(host, { inline: true, months: 2, mode: 'range', value: { start: new Date(2026, 6, 14), end: null } })
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      await frame()
+      const second = host.querySelector('.sdp-calendar__grid--next')
+      const button = second.querySelector('button:not(:disabled):not(.is-outside)')
+      button.focus()
+      const focusedSecond = second.contains(document.activeElement)
+      host.style.width = '280px'
+      await frame()
+      await frame()
+      const visibleTabStops = [...host.querySelectorAll('button[data-day-ordinal][tabindex="0"]')].filter(button => button.getClientRects().length && !button.disabled)
+      const result = { focusedSecond, secondHidden: !second.getClientRects().length, tabStops: visibleTabStops.length, focusVisible: Boolean(document.activeElement?.getClientRects().length) }
+      picker.destroy(); host.remove()
+      return result
+    })
+    assert.deepEqual(result, { focusedSecond: true, secondHidden: true, tabStops: 1, focusVisible: true })
+  } finally { await page.close() }
+})

@@ -220,6 +220,7 @@ export class CalendarDatePicker {
   #focusedDay: number | null = null
   #hoverDate: Date | null = null
   #positionFrame: number | null = null
+  #resizeObserver: ResizeObserver | undefined
   #listening = false
   #replacingGrid = false
   #internalPointerId: number | null = null
@@ -335,6 +336,12 @@ export class CalendarDatePicker {
     // not leave an orphaned, partially initialized picker in the host.
     this.#render()
     host.append(root)
+    this.#repairRovingFocus()
+    const Observer = document.defaultView?.ResizeObserver
+    if (Observer) {
+      this.#resizeObserver = new Observer(() => this.#repairRovingFocus())
+      this.#resizeObserver.observe(this.#popover)
+    }
   }
 
   get mode(): CalendarSelectionMode { return this.#model.mode }
@@ -473,6 +480,8 @@ export class CalendarDatePicker {
     this.#mutationRevision += 1
     this.#destroyed = true
     this.#open = false
+    this.#resizeObserver?.disconnect()
+    this.#resizeObserver = undefined
     this.#detachListeners()
     this.element.removeEventListener('keydown', this.#onRootKeydown, true)
     this.element.removeEventListener('focusout', this.#onFocusOut)
@@ -665,8 +674,17 @@ export class CalendarDatePicker {
       }
     }
   }
-  #onGridFocusOut = (): void => {
-    if (this.#replacingGrid || !this.#model.isRangePending) return
+  #onGridFocusOut = (event: FocusEvent): void => {
+    if (this.#replacingGrid) return
+    const button = this.#dayButton(event.target)
+    if (button && this.#nextGrid.contains(button) && !this.#nextGrid.getClientRects().length
+      && (!event.relatedTarget || event.relatedTarget === this.#document.body)) {
+      queueMicrotask(() => {
+        const active = this.#activeElement()
+        if (!active || active === this.#document.body || active === this.#document.documentElement || this.#nextGrid.contains(active)) this.#repairRovingFocus(true)
+      })
+    }
+    if (!this.#model.isRangePending) return
     queueMicrotask(() => {
       if (this.#destroyed || !this.#model.isRangePending) return
       const root = this.#grids.getRootNode() as Document | ShadowRoot
@@ -677,6 +695,7 @@ export class CalendarDatePicker {
     })
   }
   #onGridKeydown = (event: KeyboardEvent): void => {
+    if (event.isComposing || event.defaultPrevented) return
     const button = this.#dayButton(event.target)
     if (!button) return
     const current = Number(button.dataset.dayOrdinal)
@@ -772,13 +791,34 @@ export class CalendarDatePicker {
     if (!this.#nextGrid.getClientRects().length) return first
     return this.#nextGrid.querySelector<HTMLButtonElement>(`${selector}:not(.is-outside)`) ?? first
   }
+  #visibleDayButtons(): HTMLButtonElement[] {
+    return [this.#grid, this.#nextGrid]
+      .filter(grid => !grid.hidden && grid.getClientRects().length > 0)
+      .flatMap(grid => [...grid.querySelectorAll<HTMLButtonElement>('[data-day-ordinal]:not(:disabled)')])
+  }
+
   #firstFocusableDay(): HTMLButtonElement | null {
-    // The leading cells may belong to the previous month. Prefer the roving
-    // tabindex target chosen by renderGrid, then another in-month date.
-    const preferred = this.#focusedDay === null ? null : this.#dayByOrdinal(this.#focusedDay)
-    if (preferred && !preferred.disabled) return preferred
-    return this.#grid.querySelector<HTMLButtonElement>('[data-day-ordinal]:not(:disabled):not(.is-outside)')
-      ?? this.#grid.querySelector<HTMLButtonElement>('[data-day-ordinal]:not(:disabled)')
+    const buttons = this.#visibleDayButtons()
+    return buttons.find(button => Number(button.dataset.dayOrdinal) === this.#focusedDay)
+      ?? buttons.find(button => !button.classList.contains('is-outside'))
+      ?? buttons[0] ?? null
+  }
+
+  /** A CSS container query can hide the second month without changing the model. */
+  #repairRovingFocus(restoreFocus = false): void {
+    if (this.#destroyed || !this.isOpen || this.#period || !this.#grid.getClientRects().length) return
+    const active = this.#activeElement()
+    const buttons = this.#visibleDayButtons()
+    const activeButton = buttons.find(button => button === active)
+    const target = activeButton
+      ?? buttons.find(button => Number(button.dataset.dayOrdinal) === this.#focusedDay)
+      ?? buttons.find(button => !button.classList.contains('is-outside') && button.classList.contains('is-selected'))
+      ?? buttons.find(button => !button.classList.contains('is-outside'))
+      ?? buttons[0] ?? null
+    for (const button of this.#grids.querySelectorAll<HTMLButtonElement>('[data-day-ordinal]')) button.tabIndex = button === target ? 0 : -1
+    this.#focusedDay = target ? Number(target.dataset.dayOrdinal) : null
+    const hiddenFocus = active && this.#nextGrid.contains(active) && !this.#nextGrid.getClientRects().length
+    if ((restoreFocus || hiddenFocus) && !this.#view.disabled) (target ?? this.#calendarFocusTarget()).focus({ preventScroll: true })
   }
   #activeElement(): Element | null {
     const root = this.element.getRootNode() as Document | ShadowRoot
@@ -951,6 +991,7 @@ export class CalendarDatePicker {
         this.#nextTitle.textContent = nextTitle
         this.#renderGrid(next, this.#nextGrid, nextTitle)
       } else this.#nextGrid.replaceChildren()
+      this.#repairRovingFocus()
       if (Number.isFinite(ordinal)) {
         const previous = this.#dayByOrdinal(ordinal)
         const target = previous && !previous.disabled ? previous : this.#calendarFocusTarget()
