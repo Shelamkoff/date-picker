@@ -1,3 +1,4 @@
+import { listenTreeEvent } from './tree-event.js'
 import {
   DatePickerController,
   cloneDate,
@@ -133,6 +134,7 @@ export class DatePicker {
   #hourWheel: WheelColumn
   #minuteWheel: WheelColumn
   #documentListening = false
+  #releasePointerDown: (() => void) | null = null
   #viewportListening = false
   #positionFramePending = false
   #focusCheckTimer: ReturnType<typeof setTimeout> | undefined
@@ -764,19 +766,13 @@ export class DatePicker {
     }, 0)
   }
 
-  #eventTargetsPicker(event: Event): boolean {
-    const path = typeof event.composedPath === 'function' ? event.composedPath() : []
-    if (path.includes(this.element)) return true
-    const target = event.target
-    return isNodeLike(target) && this.element.contains(target)
-  }
-
   #handleFocusOut = (): void => {
     if (!this.#view.inline && this.#controller.isOpen) this.#scheduleFocusCheck()
   }
 
-  #handleDocumentPointerDown = (event: PointerEvent): void => {
-    if (this.#eventTargetsPicker(event)) {
+  #handleDocumentPointerDown = (event: PointerEvent, inside: boolean): void => {
+    if (this.#destroyed || !this.#controller.isOpen) return
+    if (inside) {
       this.#internalPointerId = event.pointerId
       this.#clearFocusCheck()
       return
@@ -797,7 +793,7 @@ export class DatePicker {
 
   #attachDocumentPointer(): void {
     if (this.#documentListening) return
-    this.#document.addEventListener('pointerdown', this.#handleDocumentPointerDown, true)
+    this.#releasePointerDown = listenTreeEvent(this.element, 'pointerdown', this.#handleDocumentPointerDown)
     this.#document.addEventListener('pointerup', this.#handleDocumentPointerEnd, true)
     this.#document.addEventListener('pointercancel', this.#handleDocumentPointerEnd, true)
     this.#documentListening = true
@@ -807,7 +803,8 @@ export class DatePicker {
     this.#clearFocusCheck()
     this.#internalPointerId = null
     if (!this.#documentListening) return
-    this.#document.removeEventListener('pointerdown', this.#handleDocumentPointerDown, true)
+    this.#releasePointerDown?.()
+    this.#releasePointerDown = null
     this.#document.removeEventListener('pointerup', this.#handleDocumentPointerEnd, true)
     this.#document.removeEventListener('pointercancel', this.#handleDocumentPointerEnd, true)
     this.#documentListening = false

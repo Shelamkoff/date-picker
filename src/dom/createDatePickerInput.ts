@@ -1,3 +1,4 @@
+import { listenTreeEvent } from './tree-event.js'
 import type { CalendarSelectionValue } from '../core/calendar-selection.js'
 import { isValidDate, normalizeBounds } from '../core/calendar.js'
 import { DatePickerController } from '../core/controller.js'
@@ -110,6 +111,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   let committedKey = ''
   let resetTask: ReturnType<typeof setTimeout> | undefined
   let eventRoot: Node | undefined
+  let releaseOutside: (() => void) | undefined
   function invalid(value: boolean) {
     input.setCustomValidity(value ? options.invalidMessage ?? 'Enter an available value.' : '')
     if (value) input.setAttribute('aria-invalid', 'true')
@@ -203,7 +205,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     if (event.key !== 'Escape' || event.isComposing || (!open && !dirty)) return
     event.preventDefault(); event.stopPropagation(); sync(widget.value); close(); input.focus({ preventScroll: true })
   }, listen)
-  const outside = (event: Event) => { if (!event.composedPath().includes(element)) { commit(); close() } }
+  const outside = (_event: Event, inside: boolean) => { if (!destroyed && !inside) { commit(); close() } }
   const submit = (event: Event) => {
     if (event.defaultPrevented || event.target !== input.form || destroyed || !dirty) return
     try { if (!commit()) { event.preventDefault(); input.reportValidity() } }
@@ -230,6 +232,11 @@ function mountInput<Value>(host: HTMLElement, options: {
   function bindEventRoot() {
     if (destroyed) return
     const next = element.getRootNode()
+    if (next === eventRoot && releaseOutside) return
+    releaseOutside?.()
+    const releasePointer = listenTreeEvent(element, 'pointerdown', outside)
+    const releaseFocus = listenTreeEvent(element, 'focusin', outside)
+    releaseOutside = () => { releasePointer(); releaseFocus() }
     if (next === eventRoot) return
     if (eventRoot && eventRoot !== document) {
       eventRoot.removeEventListener('submit', submit, true)
@@ -244,8 +251,6 @@ function mountInput<Value>(host: HTMLElement, options: {
   document.addEventListener('submit', submit, { ...listen, capture: true })
   document.addEventListener('reset', reset, { ...listen, capture: true })
   bindEventRoot()
-  document.addEventListener('pointerdown', outside, { ...listen, capture: true })
-  document.addEventListener('focusin', outside, listen)
   window?.addEventListener('resize', position, listen)
   window?.addEventListener('scroll', position, { ...listen, capture: true })
 
@@ -259,12 +264,14 @@ function mountInput<Value>(host: HTMLElement, options: {
     },
     open: show, close,
     focus: () => { if (!destroyed) { bindEventRoot(); input.focus({ preventScroll: true }) } },
-    refreshFormOwner: bindEventRoot,
+    refreshFormOwner: () => { releaseOutside?.(); releaseOutside = undefined; bindEventRoot() },
     destroy() {
       if (destroyed) return
       destroyed = true; revision++
       if (resetTask !== undefined) clearTimeout(resetTask)
       events.abort()
+      releaseOutside?.()
+      releaseOutside = undefined
       eventRoot = undefined
       try { close() } finally { try { widget.destroy() } finally { element.remove() } }
     },

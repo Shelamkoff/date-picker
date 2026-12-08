@@ -1,3 +1,4 @@
+import { listenTreeEvent } from './tree-event.js'
 import {
   CalendarSelectionController,
   civilDayNumber,
@@ -247,6 +248,7 @@ export class CalendarDatePicker {
   #positionFrame: number | null = null
   #resizeObserver: ResizeObserver | undefined
   #listening = false
+  #releasePointerDown: (() => void) | null = null
   #replacingGrid = false
   #internalPointerId: number | null = null
   #id: string
@@ -1129,9 +1131,9 @@ export class CalendarDatePicker {
     return cell
   }
 
-  #handleOutsidePointer = (event: PointerEvent): void => {
+  #handleOutsidePointer = (event: PointerEvent, inside: boolean): void => {
     if (!this.#open) return
-    if (event.composedPath().includes(this.element)) {
+    if (inside) {
       this.#internalPointerId = event.pointerId
       return
     }
@@ -1145,7 +1147,7 @@ export class CalendarDatePicker {
   #handleViewport = (): void => this.#queuePosition()
   #attachListeners(): void {
     if (this.#listening || this.#destroyed) return
-    this.#document.addEventListener('pointerdown', this.#handleOutsidePointer, true)
+    this.#releasePointerDown = listenTreeEvent(this.element, 'pointerdown', this.#handleOutsidePointer)
     this.#document.addEventListener('pointerup', this.#handleInternalPointerEnd, true)
     this.#document.addEventListener('pointercancel', this.#handleInternalPointerEnd, true)
     const window = this.#document.defaultView
@@ -1155,7 +1157,8 @@ export class CalendarDatePicker {
   }
   #detachListeners(): void {
     if (this.#listening) {
-      this.#document.removeEventListener('pointerdown', this.#handleOutsidePointer, true)
+      this.#releasePointerDown?.()
+      this.#releasePointerDown = null
       this.#document.removeEventListener('pointerup', this.#handleInternalPointerEnd, true)
       this.#document.removeEventListener('pointercancel', this.#handleInternalPointerEnd, true)
       this.#internalPointerId = null
