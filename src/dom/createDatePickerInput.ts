@@ -106,14 +106,16 @@ function mountInput<Value>(host: HTMLElement, options: {
   let open = Boolean(options.inline)
   let dirty = false
   let draftText = ''
+  let invalidDraft = false
   let destroyed = false
   let committing = false
   let revision = 0
   let committedKey = ''
-  const resetTasks = new Set<ReturnType<typeof setTimeout>>()
+  const resetTasks = new Map<ReturnType<typeof setTimeout>, { event: Event; settle: () => void }>()
   let eventRoot: Node | undefined
   let releaseOutside: (() => void) | undefined
   function invalid(value: boolean) {
+    invalidDraft = value
     input.setCustomValidity(value ? options.invalidMessage ?? 'Enter an available value.' : '')
     if (value) input.setAttribute('aria-invalid', 'true')
     else input.removeAttribute('aria-invalid')
@@ -175,6 +177,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     input.setAttribute('aria-expanded', 'false')
   }
   function commit() {
+    flushResets()
     if (!dirty || input.readOnly || input.disabled || destroyed || committing) return input.validity.valid
     committing = true
     try {
@@ -209,7 +212,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   }, listen)
   const outside = (_event: Event, inside: boolean) => { if (!destroyed && !inside) { commit(); close() } }
   const submit = (event: Event) => {
-    if (event.defaultPrevented || event.target !== input.form || destroyed || !dirty) return
+    if (event.defaultPrevented || event.target !== input.form || destroyed) return
     try { if (!commit()) { event.preventDefault(); input.reportValidity() } }
     catch (error) { event.preventDefault(); throw error }
   }
@@ -218,15 +221,16 @@ function mountInput<Value>(host: HTMLElement, options: {
     if (!form || event.target !== form || destroyed) return
     const token = revision
     const tree = element.getRootNode()
-    const task = setTimeout(() => {
-      resetTasks.delete(task)
+    // Native reset does not clear custom validity. Temporarily release our
+    // validation error so a subsequent requestSubmit can reach its submit
+    // handler. A canceled reset restores the error before accepting a submit.
+    if (invalidDraft) input.setCustomValidity('')
+    const settle = () => {
+      if (destroyed) return
       // DOM clears event.target after dispatch for events inside shadow trees.
-      if (destroyed || event.defaultPrevented || form !== input.form || tree !== element.getRootNode()) return
-      // A newer explicit value or edit wins over a deferred native reset.
-      // Restore its text too: the form's default action can have overwritten
-      // the visible input while the reset event was still being dispatched.
-      if (revision !== token) {
+      if (event.defaultPrevented || form !== input.form || tree !== element.getRootNode() || revision !== token) {
         input.value = draftText
+        invalid(invalidDraft)
         return
       }
       const before = committedKey
@@ -235,8 +239,23 @@ function mountInput<Value>(host: HTMLElement, options: {
       revision++
       close()
       if (before !== committedKey) options.onChange?.(widget.value, 'reset')
+    }
+    const task = setTimeout(() => {
+      resetTasks.delete(task)
+      settle()
     }, 0)
-    resetTasks.add(task)
+    resetTasks.set(task, { event, settle })
+  }
+
+  function flushResets(): void {
+    // At a later synchronous operation (e.g. form.reset(); requestSubmit())
+    // the native reset has finished dispatching. Do not settle a reset still
+    // on the stack, whose cancellation/default action is not yet known.
+    for (const [task, pending] of [...resetTasks]) {
+      if (pending.event.eventPhase !== 0 || !resetTasks.delete(task)) continue
+      clearTimeout(task)
+      pending.settle()
+    }
   }
   // The form may live in the document or in the input's shadow tree.
   function bindEventRoot() {
@@ -278,7 +297,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     destroy() {
       if (destroyed) return
       destroyed = true; revision++
-      for (const task of resetTasks) clearTimeout(task)
+      for (const task of resetTasks.keys()) clearTimeout(task)
       resetTasks.clear()
       events.abort()
       releaseOutside?.()

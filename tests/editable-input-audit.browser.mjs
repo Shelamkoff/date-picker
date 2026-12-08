@@ -157,3 +157,62 @@ test('deferred native reset does not overwrite newer values or drafts', async ()
     })
   } finally { await page.close() }
 })
+
+
+test('requestSubmit immediately after reset reconciles model and form, including invalid drafts', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      document.body.append(host)
+      const shadow = host.attachShadow({ mode: 'closed' })
+      const form = document.createElement('form')
+      shadow.append(form)
+      const changes = []
+      const field = createDatePickerInput(form, { view: 'time', name: 'time', value: '09:30',
+        onChange: (value, reason) => changes.push([value, reason]) })
+      const submissions = []
+      form.addEventListener('submit', event => {
+        if (!event.defaultPrevented) submissions.push([field.value, new FormData(form).get('time')])
+        event.preventDefault()
+      })
+      const edit = text => {
+        field.input.value = text
+        field.input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      const invalid = () => {
+        edit('bad')
+        field.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      }
+      try {
+        field.value = '10:00'
+        edit('10:45')
+        form.reset()
+        form.requestSubmit()
+        field.value = '11:00'
+        invalid()
+        form.reset()
+        form.requestSubmit()
+        field.value = '12:00'
+        invalid()
+        form.addEventListener('reset', event => event.preventDefault(), { once: true })
+        form.reset()
+        form.requestSubmit()
+        const canceled = [field.value, field.input.value, field.input.validity.valid]
+        form.reset()
+        field.value = '13:00'
+        form.requestSubmit()
+        await new Promise(resolve => setTimeout(resolve, 30))
+        return { submissions, canceled, final: [field.value, field.input.value], changes }
+      } finally { field.destroy(); host.remove() }
+    })
+    assert.deepEqual(result, {
+      submissions: [['09:30', '09:30'], ['09:30', '09:30'], ['13:00', '13:00']],
+      canceled: ['12:00', 'bad', false],
+      final: ['13:00', '13:00'],
+      changes: [['09:30', 'reset'], ['09:30', 'reset']],
+    })
+  } finally { await page.close() }
+})
