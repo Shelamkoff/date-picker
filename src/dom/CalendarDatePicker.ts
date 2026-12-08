@@ -930,7 +930,7 @@ export class CalendarDatePicker {
     // from a predicate which has started throwing. User callbacks run only
     // after the candidate has the proposed options and value.
     const candidate = new CalendarSelectionController({ mode: this.mode, now: () => new Date(0),
-      rangeValidationBudget: this.#selectionOptions.rangeValidationBudget ?? 36_600 }, this.#model.value)
+      rangeValidationBudget: this.#selectionOptions.rangeValidationBudget ?? null }, this.#model.value)
     candidate.setMonth(this.#model.year, this.#model.month)
     candidate.update({ ...options, now: options.now ?? null }, state)
     return candidate

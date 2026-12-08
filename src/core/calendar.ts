@@ -344,6 +344,13 @@ export function exactLocalDateTimes(
 }
 
 function firstExactMinuteOfDay(year: number, month: number, day: number): Date | null {
+  // Native local Date construction chooses the earlier occurrence of an
+  // ambiguous wall time. An exact midnight is therefore already the first
+  // occurrence, with no offset probing required.
+  const midnight = minuteDate(year, month, day, 0, 0)
+  if (isValidDate(midnight) && midnight.getFullYear() === year && midnight.getMonth() + 1 === month
+    && midnight.getDate() === day && midnight.getHours() === 0 && midnight.getMinutes() === 0
+    && midnight.getSeconds() === 0 && midnight.getMilliseconds() === 0) return midnight
   for (let minuteOfDay = 0; minuteOfDay < 24 * 60; minuteOfDay += 1) {
     const hour = Math.floor(minuteOfDay / 60)
     const minute = minuteOfDay % 60
@@ -367,6 +374,13 @@ function lastExactMinuteOfDay(year: number, month: number, day: number): Date | 
 
 export function civilDayExists(year: number, month: number, day: number): boolean {
   if (day < 1 || day > daysInMonth(year, month)) return false
+  // A representable exact noon proves the day exists. Most calendar days
+  // take this single-allocation path; skipped days and boundary dates retain
+  // the complete fallback.
+  const noon = minuteDate(year, month, day, 12, 0)
+  if (isValidDate(noon) && noon.getFullYear() === year && noon.getMonth() + 1 === month
+    && noon.getDate() === day && noon.getHours() === 12 && noon.getMinutes() === 0
+    && noon.getSeconds() === 0 && noon.getMilliseconds() === 0) return true
   if (!civilDateMayBeRepresentable(year, month, day)) return false
 
   for (let hour = 0; hour <= 23; hour += 1) {

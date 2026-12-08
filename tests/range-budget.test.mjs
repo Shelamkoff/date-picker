@@ -20,11 +20,14 @@ test('range budget rejects long spans before evaluating their interior', () => {
   assert.deepEqual(picker.value, { start, end })
 })
 
-test('the default budget rejects extreme ranges and may be configured', () => {
+test('the budget is opt-in and can be removed without imposing a hidden range limit', () => {
   const start = localDate(1, 0, 1)
   const end = localDate(9999, 11, 31)
-  const picker = new CalendarSelectionController({ mode: 'range' }, { start, end: null })
+  const picker = new CalendarSelectionController({ mode: 'range', rangeValidationBudget: 10 }, { start, end: null })
   assert.equal(picker.select(end), false)
+  picker.update({ rangeValidationBudget: null })
+  const later = localDate(152, 0, 1)
+  assert.equal(picker.select(later), true)
   assert.throws(() => picker.update({ rangeValidationBudget: 0 }), RangeError)
   assert.throws(() => picker.update({ rangeValidationBudget: Infinity }), RangeError)
 })
