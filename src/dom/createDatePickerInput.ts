@@ -1,7 +1,7 @@
 import type { CalendarSelectionValue } from '../core/calendar-selection.js'
-import { isValidDate, cloneDate, yearInterval } from '../core/calendar.js'
+import { isValidDate } from '../core/calendar.js'
 import { DatePickerController } from '../core/controller.js'
-import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText, parseSelectionText, resolveDateFormat, type DateFieldFormat } from '../core/dateText.js'
+import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText, parseSelectionText, resolveDateFormat, resolveDateTextBounds, type DateFieldFormat } from '../core/dateText.js'
 import { parsePeriodValue } from '../core/period.js'
 import { normalizeTimeValue } from '../core/time.js'
 import { CalendarDatePicker, type CalendarDatePickerOptions } from './CalendarDatePicker.js'
@@ -53,19 +53,6 @@ function key(value: unknown): string {
   return 'text:' + String(value)
 }
 
-// Text dates deliberately use four-digit Gregorian years. Constrain the
-// panel as well, so every selectable value can be represented in the input.
-function textDateBounds<T extends { readonly minDate?: Date | null; readonly maxDate?: Date | null }>(options: T, enableTime = false): T & { minDate: Date; maxDate: Date } {
-  const lower = yearInterval(0, enableTime)?.[0]
-  const upper = yearInterval(9999, enableTime)?.[1]
-  if (!lower || !upper) throw new RangeError('Text date domain is not representable')
-  if (options.minDate != null && !isValidDate(options.minDate)) throw new RangeError('Invalid minDate')
-  if (options.maxDate != null && !isValidDate(options.maxDate)) throw new RangeError('Invalid maxDate')
-  const minDate = options.minDate && options.minDate > lower ? cloneDate(options.minDate) : lower
-  const maxDate = options.maxDate && options.maxDate < upper ? cloneDate(options.maxDate) : upper
-  if (minDate > maxDate) throw new RangeError('Date bounds are outside the text date domain')
-  return { ...options, minDate, maxDate }
-}
 
 function mountInput<Value>(host: HTMLElement, options: {
   label: string; placeholder: string; minWidth: number;
@@ -268,7 +255,7 @@ export function createDatePickerInput(host: HTMLElement, config?: WheelInputOpti
 export function createDatePickerInput(host: HTMLElement, config: WheelInputOptions | CalendarInputOptions | TimeInputOptions | PeriodInputOptions = {}): DatePickerInput<Date | null> | DatePickerInput<CalendarSelectionValue> | DatePickerInput<string | null> {
   const format = resolveDateFormat(config.format ?? 'locale', config.options?.locale)
   if (config.view === 'calendar') {
-    const options = textDateBounds(config.options ?? {})
+    const options = resolveDateTextBounds(config.options ?? {})
     const mode = options.mode ?? 'single'
     const initial = config.value ?? (mode === 'range' ? { start: null, end: null } : mode === 'multiple' ? [] : null)
     return mountInput<CalendarSelectionValue>(host, {
@@ -304,7 +291,7 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       closeAfter: () => options.view !== 'wheel', onChange: config.onChange,
     })
   }
-  const options = textDateBounds(config.options ?? {}, config.options?.enableTime)
+  const options = resolveDateTextBounds(config.options ?? {}, config.options?.enableTime)
   return mountInput<Date | null>(host, {
     label: config.label ?? options.pickerLabel ?? 'Choose date', placeholder: options.placeholder ?? dateTextPlaceholder(format, options.enableTime ?? false),
     minWidth: options.enableTime ? 368 : 256, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, inline: options.inline,

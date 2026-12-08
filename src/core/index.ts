@@ -9,6 +9,6 @@ export { civilDayNumber, civilDayParts, civilWeekday, shiftCalendarMonth, Calend
 export type { TimePickerConstraints } from './time.js'
 export { timeToDate, formatTimeValue, timePickerDateOptions, normalizeTimeValue } from './time.js'
 export type { DateFieldFormat } from './dateText.js'
-export { dateFieldFormats, resolveDateFormat, formatDateText, dateTextPlaceholder, parseDateText, formatSelectionText, parseSelectionText } from './dateText.js'
+export { dateFieldFormats, resolveDateFormat, formatDateText, dateTextPlaceholder, parseDateText, formatSelectionText, parseSelectionText, resolveDateTextBounds } from './dateText.js'
 export type { PeriodPrecision } from './period.js'
 export { parsePeriodValue } from './period.js'

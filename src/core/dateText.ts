@@ -1,5 +1,5 @@
 import type { CalendarSelectionMode, CalendarSelectionValue } from './calendar-selection.js'
-import { dayInterval, exactLocalDateTimes, isValidDate } from './calendar.js'
+import { dayInterval, exactLocalDateTimes, isValidDate, cloneDate, yearInterval } from './calendar.js'
 
 export const dateFieldFormats = ['locale', 'iso', 'dmy', 'mdy'] as const
 export type DateFieldFormat = typeof dateFieldFormats[number]
@@ -70,4 +70,18 @@ export function parseSelectionText(text: string, format: Exclude<DateFieldFormat
   const valid = dates as Date[]
   if (mode === 'multiple') return valid
   return valid.length <= 2 ? { start: valid[0] ?? null, end: valid[1] ?? null } : undefined
+}
+
+// Text dates deliberately use four-digit Gregorian years. Constrain the
+// panel as well, so every selectable value can be represented in the input.
+export function resolveDateTextBounds<T extends { readonly minDate?: Date | null; readonly maxDate?: Date | null }>(options: T, enableTime = false): T & { minDate: Date; maxDate: Date } {
+  const lower = yearInterval(0, enableTime)?.[0]
+  const upper = yearInterval(9999, enableTime)?.[1]
+  if (!lower || !upper) throw new RangeError('Text date domain is not representable')
+  if (options.minDate != null && !isValidDate(options.minDate)) throw new RangeError('Invalid minDate')
+  if (options.maxDate != null && !isValidDate(options.maxDate)) throw new RangeError('Invalid maxDate')
+  const minDate = options.minDate && options.minDate > lower ? cloneDate(options.minDate) : lower
+  const maxDate = options.maxDate && options.maxDate < upper ? cloneDate(options.maxDate) : upper
+  if (minDate > maxDate) throw new RangeError('Date bounds are outside the text date domain')
+  return { ...options, minDate, maxDate }
 }

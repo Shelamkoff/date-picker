@@ -40,3 +40,12 @@ test('date text preserves DST folds and represents date-only midnight gaps', () 
     else process.env.TZ = previousZone
   }
 })
+
+test('shared editable date bounds intersect the four-digit text domain', async () => {
+  const { resolveDateTextBounds, localDate } = await import('../dist/core/index.js')
+  const bounds = resolveDateTextBounds({ minDate: localDate(-5, 0, 1), maxDate: localDate(10001, 0, 1) }, true)
+  assert.equal(bounds.minDate.getFullYear(), 0)
+  assert.equal(bounds.maxDate.getFullYear(), 9999)
+  assert.throws(() => resolveDateTextBounds({ minDate: localDate(10000, 0, 1) }), RangeError)
+  assert.throws(() => resolveDateTextBounds({ maxDate: new Date(NaN) }), RangeError)
+})
