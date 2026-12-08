@@ -482,6 +482,7 @@ export function yearInterval(year: number, enableTime: boolean): readonly [Date,
   return null
 }
 
+/** Materialize at most one million entries; larger ranges require an iterator. */
 export function integerRange(start: number, end: number, step = 1): number[] {
   if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(step) || step <= 0) {
     return []
@@ -490,7 +491,13 @@ export function integerRange(start: number, end: number, step = 1): number[] {
   const safeStart = Math.trunc(start)
   const safeEnd = Math.trunc(end)
   const safeStep = Math.max(1, Math.trunc(step))
+  const limit = 1_000_000
+  if (Number.isSafeInteger(safeStart) && Number.isSafeInteger(safeEnd) && Number.isSafeInteger(safeStep)
+    && (safeEnd - safeStart) / safeStep >= limit) {
+    throw new RangeError('integerRange exceeds one million entries')
+  }
   for (let value = safeStart; value <= safeEnd;) {
+    if (values.length === limit) throw new RangeError('integerRange exceeds one million entries')
     values.push(value)
     const next = value + safeStep
     // Finite IEEE-754 numbers can be too large for the requested step to

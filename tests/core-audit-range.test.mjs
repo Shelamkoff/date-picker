@@ -37,3 +37,10 @@ test('integerRange preserves progressing large steps and ordinary integer coerci
   assert.deepEqual(integerRange(3, 2), [])
   assert.deepEqual(integerRange(1, 2, Number.NaN), [])
 })
+
+
+test('integerRange rejects unbounded allocation before materializing large integer ranges', () => {
+  assert.throws(() => integerRange(0, 1_000_000), /one million/)
+  assert.throws(() => integerRange(-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER), RangeError)
+  assert.deepEqual(integerRange(0, 4_000_000, 2_000_000), [0, 2_000_000, 4_000_000])
+})
