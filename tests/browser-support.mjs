@@ -14,7 +14,8 @@ const contentTypes = {
 }
 
 /** Each suite owns its server and browser, including failed launches. */
-export async function launchTestBrowser() {
+export async function launchTestBrowser({ rootDirectory } = {}) {
+  const siteRoot = rootDirectory ? resolve(root, rootDirectory) : root
   const name = process.env.BROWSER ?? 'chromium'
   const browserType = { chromium, firefox, webkit }[name]
   if (!browserType) throw new Error(`Unsupported browser: ${name}`)
@@ -25,8 +26,8 @@ export async function launchTestBrowser() {
     server = createServer(async (request, response) => {
       try {
         const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname)
-        const path = resolve(root, `.${pathname === '/' ? '/index.html' : pathname}`)
-        if (!path.startsWith(`${root}${sep}`)) {
+        const path = resolve(siteRoot, `.${pathname === '/' ? '/index.html' : pathname}`)
+        if (!path.startsWith(`${siteRoot}${sep}`)) {
           response.writeHead(403).end()
           return
         }

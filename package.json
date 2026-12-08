@@ -34,9 +34,11 @@
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs",
-    "test:browser": "npm run build && node --test tests/*.browser.mjs",
+    "test:browser": "npm run demo:prepare && npm run build && node --test tests/*.browser.mjs",
     "test:package": "npm run build && node tests/package-smoke.mjs",
-    "prepack": "npm run test"
+    "prepack": "npm run test",
+    "demo:prepare": "node scripts/prepare-demo.mjs",
+    "demo:build": "npm run demo:prepare && npm run build && node scripts/build-pages.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.62.1",

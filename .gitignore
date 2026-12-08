@@ -4,3 +4,5 @@ _site/
 *.tgz
 .DS_Store
 layout-audit/
+
+demo-assets/

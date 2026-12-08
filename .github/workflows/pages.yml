@@ -17,7 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -34,17 +34,16 @@ jobs:
       - name: Verify library
         run: npm test
 
-      - name: Build Pages artifact
-        run: |
-          rm -rf _site
-          mkdir -p "_site/dist/${GITHUB_SHA}"
-          cp index.html _site/index.html
-          cp demo.css _site/demo.css
-          cp src/style.css "_site/style-${GITHUB_SHA}.css"
-          cp -R dist/. "_site/dist/${GITHUB_SHA}/"
-          sed -i "s#\./src/style\.css#./style-${GITHUB_SHA}.css#g" _site/index.html
-          sed -i "s#\./dist/index\.js#./dist/${GITHUB_SHA}/index.js#g" _site/index.html
-          touch _site/.nojekyll
+      - name: Build Pages artifact with pinned Palm UI styles
+        run: npm run demo:build
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify the assembled Pages demo
+        env:
+          DEMO_SITE_DIR: _site
+        run: node --test tests/demo-page.browser.mjs
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

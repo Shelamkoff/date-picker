@@ -295,6 +295,8 @@ npm run build
 python3 -m http.server 4173
 ```
 
+Run `npm run demo:prepare` before opening the demo. This builds the public Palm UI tokens and stylesheet from pinned source revisions; Git is required for the initial download. These assets are demo-only and are not part of the npm library.
+
 Open http://127.0.0.1:4173/. CSS is served directly from `src/style.css` and `demo.css`, without generated root-level files. GitHub Pages publishes these assets with versioned library paths.
 
 ## License
