@@ -198,6 +198,7 @@ export class CalendarSelectionController {
   #month: number
   #hoverDay: number | null = null
   #listeners = new Set<CalendarSelectionListener>()
+  #evaluating = false
 
   constructor(options: CalendarSelectionOptions = {}, value?: CalendarSelectionValue) {
     this.mode = options.mode ?? 'single'
@@ -239,8 +240,24 @@ export class CalendarSelectionController {
     }
   }
 
+  #assertMutationAllowed(): void {
+    if (this.#evaluating) throw new Error('Calendar callbacks must not mutate or recursively evaluate their controller')
+  }
+
+  #evaluate<T>(callback: () => T): T {
+    this.#assertMutationAllowed()
+    this.#evaluating = true
+    try { return callback() }
+    finally { this.#evaluating = false }
+  }
+
+  #isDisabled(date: Date): boolean {
+    const predicate = this.#options.disabledDate
+    return predicate ? Boolean(this.#evaluate(() => predicate(cloneDate(date)))) : false
+  }
+
   #readNow(): Date {
-    const now = this.#options.now()
+    const now = this.#evaluate(this.#options.now)
     if (!isValidDate(now)) throw new RangeError('now() must return a valid Date')
     return cloneDate(now)
   }
@@ -256,7 +273,7 @@ export class CalendarSelectionController {
     if (minDate && ordinal < dayNumber(minDate)) return null
     if (maxDate && ordinal > dayNumber(maxDate)) return null
     const date = localDay(ordinal)
-    if (!date || this.#options.disabledDate?.(cloneDate(date))) return null
+    if (!date || this.#isDisabled(date)) return null
     return date
   }
 
@@ -297,7 +314,7 @@ export class CalendarSelectionController {
     for (let n = first + 1; n < last; n += 1) {
       if (this.#options.disabledDate) {
         const date = localDay(n)
-        if (!date || this.#options.disabledDate(date)) return false
+        if (!date || this.#isDisabled(date)) return false
       }
       else {
         const { year, month, day } = civilDayParts(n)
@@ -345,6 +362,7 @@ export class CalendarSelectionController {
   }
 
   setValue(value: CalendarSelectionValue): void {
+    this.#assertMutationAllowed()
     const next = this.#normalizeValue(value)
     if (matches(next, this.#value, this.mode)) return
     this.#commitValue(next, this.#firstValue(next))
@@ -377,6 +395,7 @@ export class CalendarSelectionController {
     options: CalendarSelectionOptions,
     state?: { readonly value: CalendarSelectionValue },
   ): void {
+    this.#assertMutationAllowed()
     if (options.mode !== undefined && options.mode !== this.mode) throw new RangeError('Cannot change selection mode of an existing picker')
     const resolved = resolveOptions(options, this.#options)
     // Validate the selection AND the resulting visible month before announcing
@@ -451,6 +470,7 @@ export class CalendarSelectionController {
   }
 
   setMonth(year: number, month: number): boolean {
+    this.#assertMutationAllowed()
     const previousYear = this.#year
     const previousMonth = this.#month
     if (!this.#setMonth(year, month)) return false
@@ -480,6 +500,7 @@ export class CalendarSelectionController {
   }
 
   select(date: Date, reason: CalendarChangeReason = 'select'): boolean {
+    this.#assertMutationAllowed()
     if (!isValidDate(date)) return false
     const ordinal = dayNumber(date)
     const normalized = this.#selectable(ordinal)
@@ -517,6 +538,7 @@ export class CalendarSelectionController {
   selectToday(): boolean { return this.select(this.#readNow(), 'today') }
 
   clear(): boolean {
+    this.#assertMutationAllowed()
     const empty = emptyValue(this.mode)
     if (matches(this.#value, empty, this.mode)) return false
     this.#value = empty
@@ -526,6 +548,7 @@ export class CalendarSelectionController {
   }
 
   hover(date: Date | null): void {
+    this.#assertMutationAllowed()
     const range = this.mode === 'range' ? this.#value as CalendarRange : null
     const ordinal = range?.start && !range.end && date && isValidDate(date) ? dayNumber(date) : null
     const next = ordinal !== null && this.#rangeAllowed(dayNumber(range!.start!), ordinal) ? ordinal : null
@@ -559,7 +582,7 @@ export class CalendarSelectionController {
       const ordinal = first - lead + index
       const parts = civilDayParts(ordinal)
       const date = dayInterval(parts.year, parts.month, parts.day, false)?.[0] ?? null
-      const disabled = !date || ordinal < minDay || ordinal > maxDay || Boolean(this.#options.disabledDate?.(cloneDate(date)))
+      const disabled = !date || ordinal < minDay || ordinal > maxDay || this.#isDisabled(date)
       days.push({
         ...parts,
         date,
