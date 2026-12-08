@@ -21,3 +21,22 @@ test('date ranges and time/period normalization are public core APIs', () => {
   assert.equal(parsePeriodValue('2024','year'), '2024')
   assert.equal(parsePeriodValue('2024-13','month'), null)
 })
+
+test('date text preserves DST folds and represents date-only midnight gaps', () => {
+  const previousZone = process.env.TZ
+  try {
+    process.env.TZ = 'America/New_York'
+    const prior = new Date('2024-11-03T06:30:00Z')
+    assert.equal(parseDateText('2024-11-03T01:45','iso',true,prior).toISOString(),'2024-11-03T06:45:00.000Z')
+    assert.equal(parseDateText('2024-03-10T02:30','iso',true),undefined)
+    process.env.TZ = 'America/Sao_Paulo'
+    assert.equal(formatDateText(parseDateText('2018-11-04','iso'),'iso'),'2018-11-04')
+    assert.equal(parseDateText('2018-11-04T00:00','iso',true),undefined)
+    process.env.TZ = 'Pacific/Apia'
+    assert.equal(parseDateText('2011-12-30','iso'),undefined)
+    assert.throws(()=>formatDateText(new Date(NaN),'iso'),RangeError)
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ
+    else process.env.TZ = previousZone
+  }
+})
