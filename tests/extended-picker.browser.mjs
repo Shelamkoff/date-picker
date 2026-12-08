@@ -104,3 +104,38 @@ test('responsive calendar repairs the roving tab stop when the focused second mo
     assert.deepEqual(result, { focusedSecond: true, secondHidden: true, tabStops: 1, focusVisible: true })
   } finally { await page.close() }
 })
+
+test('calendar reuses locale weekday/date formatters across navigation and updates localized labels', async () => {
+  const page = await browser.newPage({ timezoneId: 'Pacific/Apia' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      document.body.append(host)
+      const Original = Intl.DateTimeFormat
+      let constructors = 0
+      Intl.DateTimeFormat = new Proxy(Original, {
+        construct(target, args, newTarget) {
+          if (args[1]?.weekday || args[1]?.dateStyle === 'full') constructors++
+          return Reflect.construct(target, args, newTarget)
+        },
+      })
+      let picker
+      try {
+        picker = new CalendarDatePicker(host, { inline: true, months: 2, locale: 'en-US', weekStartsOn: 1, value: new Date(2026, 6, 14) })
+        const initial = constructors
+        const title = host.querySelector('.sdp-calendar__day.is-selected').getAttribute('aria-label')
+        for (let i = 0; i < 12; i++) picker.navigate(1)
+        const afterNavigation = constructors
+        picker.update({ locale: 'ru-RU', weekStartsOn: 0 })
+        const russian = host.querySelector('[role="columnheader"]').getAttribute('aria-label')
+        const afterLocale = constructors
+        picker.update({ weekStartsOn: 1 })
+        const monday = host.querySelector('[role="columnheader"]').getAttribute('aria-label')
+        return {initial, afterNavigation, afterLocale, afterWeekStart: constructors, title, russian, monday}
+      } finally { picker?.destroy(); host.remove(); Intl.DateTimeFormat = Original }
+    })
+    assert.deepEqual(result, {initial:3, afterNavigation:3, afterLocale:6, afterWeekStart:6, title:'Tuesday, July 14, 2026', russian:'вс', monday:'пн'})
+  } finally { await page.close() }
+})

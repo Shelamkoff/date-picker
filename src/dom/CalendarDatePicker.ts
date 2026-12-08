@@ -94,6 +94,29 @@ interface PeriodNavigation {
   constraints: CalendarSelectionOptions
 }
 
+interface CalendarLabels {
+  readonly full: readonly string[]
+  readonly compact: readonly string[]
+  readonly date: Intl.DateTimeFormat
+}
+
+// Reuse immutable label data per widget. No global, unbounded locale cache.
+// Date labels format the snapshot's civil components in UTC: they never
+// reinterpret its Date through a formatter's stale default time zone.
+function createCalendarLabels(locale: string): CalendarLabels {
+  const short = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' })
+  const narrow = new Intl.DateTimeFormat(locale, { weekday: 'narrow', timeZone: 'UTC' })
+  const weekdays = Array.from({ length: 7 }, (_, index) => new Date(Date.UTC(2023, 0, index + 1)))
+  const full = weekdays.map(date => short.format(date))
+  const twoLetters = full.map(label => Array.from(label).slice(0, 2).join(''))
+  const narrowLabels = weekdays.map(date => narrow.format(date))
+  return {
+    full,
+    compact: new Set(narrowLabels).size > new Set(twoLetters).size ? narrowLabels : twoLetters,
+    date: new Intl.DateTimeFormat(locale, { dateStyle: 'full', calendar: 'gregory', timeZone: 'UTC' }),
+  }
+}
+
 const SELECTION_OPTION_KEYS = [
   'mode', 'minDate', 'maxDate', 'disabledDate', 'maxSelections', 'minRangeDays',
   'maxRangeDays', 'weekStartsOn', 'fixedWeeks', 'now',
@@ -220,6 +243,7 @@ export class CalendarDatePicker {
   #destroyed = false
   #focusedDay: number | null = null
   #hoverDate: Date | null = null
+  #labels: { locale: string; value: CalendarLabels } | undefined
   #positionFrame: number | null = null
   #resizeObserver: ResizeObserver | undefined
   #listening = false
@@ -1017,24 +1041,18 @@ export class CalendarDatePicker {
       corner.setAttribute('aria-hidden', 'true')
       weekdays.append(corner)
     }
-    const weekdayFormatter = new Intl.DateTimeFormat(this.#view.locale, { weekday: 'short', timeZone: 'UTC' })
-    const narrowFormatter = new Intl.DateTimeFormat(this.#view.locale, { weekday: 'narrow', timeZone: 'UTC' })
-    // Short labels may share a common prefix (e.g. every Arabic weekday
-    // begins with "ال"). Use the most distinguishable localized short form.
-    const weekdayDates = Array.from({ length: 7 }, (_, index) =>
-      new Date(Date.UTC(2023, 0, (month.weekStartsOn + index) % 7 + 1)))
-    const fullLabels = weekdayDates.map(date => weekdayFormatter.format(date))
-    const twoLetterLabels = fullLabels.map(label => Array.from(label).slice(0, 2).join(''))
-    const narrowLabels = weekdayDates.map(date => narrowFormatter.format(date))
-    const compactLabels = new Set(narrowLabels).size > new Set(twoLetterLabels).size
-      ? narrowLabels : twoLetterLabels
+    if (this.#labels?.locale !== this.#view.locale) {
+      this.#labels = { locale: this.#view.locale, value: createCalendarLabels(this.#view.locale) }
+    }
+    const labels = this.#labels.value
     for (let index = 0; index < 7; index += 1) {
       const header = this.#document.createElement('span')
       header.className = 'sdp-calendar__weekday'
       header.setAttribute('role', 'columnheader')
-      const fullLabel = fullLabels[index] ?? ''
+      const weekday = (month.weekStartsOn + index) % 7
+      const fullLabel = labels.full[weekday] ?? ''
       header.textContent = fullLabel
-      header.dataset.compact = compactLabels[index] ?? fullLabel
+      header.dataset.compact = labels.compact[weekday] ?? fullLabel
       header.setAttribute('aria-label', fullLabel)
       weekdays.append(header)
     }
@@ -1042,7 +1060,7 @@ export class CalendarDatePicker {
     // The headless calendar is Gregorian regardless of the locale's default
     // calendar (e.g. Buddhist in th-TH or Persian in fa-IR). Accessible labels
     // must describe the same civil day that is displayed in the grid.
-    const labelFormatter = new Intl.DateTimeFormat(this.#view.locale, { dateStyle: 'full', calendar: 'gregory' })
+    const labelFormatter = labels.date
     for (let rowIndex = 0; rowIndex < month.days.length; rowIndex += 7) {
       const row = this.#document.createElement('div')
       row.className = 'sdp-calendar__week'
@@ -1098,7 +1116,14 @@ export class CalendarDatePicker {
     element.classList.toggle('is-in-range', day.inRange)
     element.classList.toggle('is-preview', day.preview)
     if (day.today) element.setAttribute('aria-current', 'date')
-    if (day.date) element.setAttribute('aria-label', formatter.format(day.date))
+    if (day.date) {
+      // The grid works with nominal civil days, including the extreme
+      // representable dates where the UTC carrier may itself overflow.
+      const nominal = new Date(0)
+      nominal.setUTCFullYear(day.year, day.month - 1, day.day)
+      if (Number.isFinite(nominal.getTime())) element.setAttribute('aria-label', formatter.format(nominal))
+      else element.setAttribute('aria-label', `${day.year}-${String(day.month).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`)
+    }
     cell.append(element)
     return cell
   }
