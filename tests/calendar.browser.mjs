@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { expect } from '@playwright/test'
-import { launchTestBrowser } from './browser-support.mjs'
+import { launchTestBrowser, chooseDemoOption } from './browser-support.mjs'
 
 const { browser, url } = await launchTestBrowser()
 try {
@@ -76,12 +76,12 @@ try {
   for (const stylesheet of stylesheets) {
     assert.equal((await page.request.get(stylesheet)).status(), 200, 'missing stylesheet: ' + stylesheet)
   }
-  await page.locator('#cal-mode').selectOption('multiple')
+  await chooseDemoOption(page, 'cal-mode', 'Multiple')
   await page.locator('#cal-inline').check()
   assert.equal(await page.locator('#cal-live .sdp-datepicker--inline').count(), 1)
   await page.locator('#cal-week').check()
   assert.ok(await page.locator('#cal-live .sdp-calendar__week-number').count() > 0)
-  await page.locator('#cal-mode').selectOption('range')
+  await chooseDemoOption(page, 'cal-mode', 'Range')
   // Demo controls move focus away from the regression picker; reopen it explicitly.
   await page.evaluate(() => window.__calendarRange.picker.open())
   const day = (host, date) => page.locator('#' + host + ' .sdp-calendar__day:not(.is-outside)')

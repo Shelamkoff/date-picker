@@ -1,116 +1,101 @@
 <!doctype html>
-<html lang="en" data-palm-theme="midnight" data-palm-radius="soft">
+<html lang="en" data-palm-theme="graphite" data-palm-radius="soft">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0d0d0f">
-  <title>Date Picker — Calendar, date and time for TypeScript</title>
-  <meta name="description" content="A dependency-free TypeScript date and time picker. Explore calendar, wheel, range, time, period and editable inputs.">
+  <meta name="theme-color" content="#191919">
+  <title>Date Picker</title>
+  <meta name="description" content="Date, time, calendar and period pickers for TypeScript.">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./demo-assets/palm.css">
   <link rel="stylesheet" href="./demo-assets/styles.css">
+  <link rel="stylesheet" href="./demo-assets/select-styles/index.css">
   <link rel="stylesheet" href="./src/style.css">
   <link rel="stylesheet" href="./demo.css">
+  <script type="importmap">{"imports":{"@palmui/core":"./demo-assets/core/index.js","@palmui/select":"./demo-assets/select/index.js"}}</script>
 </head>
 <body class="palm-ui">
   <a class="skip-link" href="#main">Skip to examples</a>
   <div class="page-shell">
     <header class="topbar">
-      <a class="brand" href="./" aria-label="Date Picker home">
-        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m5 5h.01m4 0h.01m4 0h.01"/></svg></span>
-        <span>Date Picker <small>by Shelamkoff</small></span>
-      </a>
-      <nav class="site-nav" aria-label="Main navigation">
-        <a class="palm-ui-button palm-ui-button--ghost" href="#calendar-modes">Calendar</a><a class="palm-ui-button palm-ui-button--ghost" href="#playground">Playground</a><a class="palm-ui-button palm-ui-button--ghost" href="#api">API</a>
+      <h1>Date Picker</h1>
+      <nav aria-label="Resources">
+        <a class="palm-ui-button palm-ui-button--ghost palm-ui-button--sm" href="https://github.com/Shelamkoff/date-picker#installation">Docs</a>
+        <a class="palm-ui-button palm-ui-button--secondary palm-ui-button--sm" href="https://github.com/Shelamkoff/date-picker">GitHub</a>
       </nav>
-      <div class="topbar-actions">
-        <button type="button" class="palm-ui-button palm-ui-button--outline" id="theme-toggle" aria-pressed="false">Light theme</button>
-        <a class="palm-ui-button palm-ui-button--secondary" href="https://github.com/Shelamkoff/date-picker">GitHub</a>
-      </div>
     </header>
     <main id="main">
-      <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <div class="hero-meta"><span class="palm-ui-badge palm-ui-badge--neutral">0.2.0 preview</span><span class="eyebrow">Vanilla TypeScript</span></div>
-          <h1 id="hero-title">Dates, without<br class="desktop-break"> the framework.</h1>
-          <p class="lead">A precise, accessible date and time picker for any JavaScript application. Calendar and wheel views, local civil time, and an independent headless core.</p>
-          <div class="hero-actions"><a class="palm-ui-button palm-ui-button--primary" href="#calendar-modes">Explore examples</a><a class="palm-ui-button palm-ui-button--outline" href="https://github.com/Shelamkoff/date-picker#installation">Documentation</a></div>
-          <p class="hero-note">No runtime dependencies. Styled with <a class="palm-ui-link" href="https://palmui.github.io/">Palm UI</a>.</p>
-        </div>
-        <article class="palm-ui-card hero-card">
-          <div class="panel-top"><div><p class="eyebrow">Live example</p><h2 class="palm-ui-card__heading">Pick a date</h2></div><span class="palm-ui-badge palm-ui-badge--neutral">Calendar</span></div>
-          <div id="hero-picker"></div>
-          <div class="value-row"><span>Selected date</span><code id="hero-value" aria-live="polite">null</code></div>
-        </article>
-      </section>
-      <section class="metrics" aria-label="Library highlights">
-        <div><strong>0</strong><span>Runtime dependencies</span></div>
-        <div><strong>TypeScript</strong><span>Typed public API</span></div>
-        <div><strong>DST-aware</strong><span>Local date and time</span></div>
-        <div><strong>MIT</strong><span>Open source license</span></div>
-      </section>
-      <section id="calendar-modes" class="calendar-section section" aria-labelledby="calendar-title">
-        <div class="section-copy"><p class="eyebrow">01 / Calendar</p><h2 id="calendar-title">One day. A range. Multiple dates.</h2><p>Choose the selection model that fits your workflow. All three share the same calendar rules and keyboard navigation.</p></div>
-        <div class="calendar-examples">
-          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Single date</h3><p class="palm-ui-card__description">A classic date field.</p><div class="picker-mount" id="calendar-single"></div><div class="value-row"><span>Value</span><code id="calendar-single-value" aria-live="polite">null</code></div></article>
-          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Date range</h3><p class="palm-ui-card__description">Sundays are unavailable.</p><div class="picker-mount" id="calendar-range"></div><div class="value-row"><span>Value</span><code id="calendar-range-value" aria-live="polite">null</code></div></article>
-          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Multiple dates</h3><p class="palm-ui-card__description">Select up to seven dates.</p><div class="picker-mount" id="calendar-multiple"></div><div class="value-row"><span>Value</span><code id="calendar-multiple-value" aria-live="polite">[]</code></div></article>
+      <section id="calendar-modes" class="section" aria-labelledby="calendar-title">
+        <h2 id="calendar-title">Calendar</h2>
+        <div class="example-grid calendar-examples">
+          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Single date</h3><div class="picker-mount" id="calendar-single"></div><div class="value-row"><code id="calendar-single-value" aria-live="polite">null</code></div></article>
+          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Range</h3><div class="picker-mount" id="calendar-range"></div><div class="value-row"><code id="calendar-range-value" aria-live="polite">null</code></div></article>
+          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Multiple dates</h3><div class="picker-mount" id="calendar-multiple"></div><div class="value-row"><code id="calendar-multiple-value" aria-live="polite">[]</code></div></article>
         </div>
         <article class="palm-ui-card demo-panel calendar-showcase">
-          <div class="panel-top"><div><h3 class="palm-ui-card__heading">Calendar playground</h3><p class="palm-ui-card__description">Change selection, visibility and constraints.</p></div><span class="palm-ui-badge palm-ui-badge--neutral">Interactive</span></div>
+          <h3 class="palm-ui-card__heading">Playground</h3>
           <div class="calendar-controls">
-            <label class="select-row"><span>Selection</span><select class="palm-ui-select palm-ui-field-appearance--filled" id="cal-mode"><option value="single">Single</option><option value="range" selected>Range</option><option value="multiple">Multiple</option></select></label>
-            <label class="select-row"><span>Locale</span><select class="palm-ui-select palm-ui-field-appearance--filled" id="cal-locale"><option value="en-GB" selected>English (UK)</option><option value="en-US">English (US)</option><option value="ru-RU">Русский</option><option value="ar-EG">العربية</option></select></label>
-            <div class="check-grid">
-              <label class="palm-ui-choice"><input type="checkbox" id="cal-inline"><span>Inline</span></label><label class="palm-ui-choice"><input type="checkbox" id="cal-months"><span>Two months</span></label><label class="palm-ui-choice"><input type="checkbox" id="cal-week"><span>Week numbers</span></label><label class="palm-ui-choice"><input type="checkbox" id="cal-fixed"><span>Six rows</span></label><label class="palm-ui-choice"><input type="checkbox" id="cal-outside" checked><span>Adjacent dates</span></label><label class="palm-ui-choice"><input type="checkbox" id="cal-weekends"><span>Exclude weekends</span></label>
+            <div id="cal-mode"></div><div id="cal-locale"></div>
+            <div class="check-grid" role="group" aria-label="Calendar options">
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="cal-inline"><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Inline</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="cal-months"><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Two months</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="cal-week"><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Week numbers</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="cal-fixed"><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Six rows</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="cal-outside" checked><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Adjacent dates</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="cal-weekends"><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Exclude weekends</span></label>
             </div>
           </div>
           <div class="calendar-live">
             <div id="cal-live"></div>
-            <div class="result-panel"><p class="eyebrow">Selected local dates</p><pre><code id="cal-result" aria-live="polite">null</code></pre></div>
+            <pre class="result-panel" aria-label="Selected dates"><code id="cal-result" aria-live="polite">null</code></pre>
           </div>
         </article>
       </section>
       <section id="playground" class="section" aria-labelledby="wheel-title">
-        <div class="section-copy"><p class="eyebrow">02 / Wheel</p><h2 id="wheel-title">Date and time, down to the minute.</h2><p>Scroll the columns, type a number or a month-name prefix, or navigate with the keyboard. Change options while the picker preserves its normalized selection.</p></div>
+        <h2 id="wheel-title">Date &amp; time</h2>
         <article class="palm-ui-card demo-panel wheel-showcase">
-          <div class="control-list">
-            <h3 class="palm-ui-card__heading">Configuration</h3>
-            <label class="palm-ui-choice"><input type="checkbox" id="opt-time" checked><span>Enable time</span></label><label class="palm-ui-choice"><input type="checkbox" id="opt-clear" checked><span>Clear button</span></label><label class="palm-ui-choice"><input type="checkbox" id="opt-now" checked><span>Now button</span></label><label class="palm-ui-choice"><input type="checkbox" id="opt-loop"><span>Loop wheels</span></label><label class="palm-ui-choice"><input type="checkbox" id="opt-inline"><span>Inline layout</span></label>
-            <label class="select-row"><span>Month labels</span><select class="palm-ui-select palm-ui-field-appearance--filled" id="opt-month-display"><option value="long">Names</option><option value="short" selected>Short names</option><option value="numeric">Numbers</option><option value="2-digit">Two digits</option></select></label>
-            <label class="select-row"><span>Minute step</span><select class="palm-ui-select palm-ui-field-appearance--filled" id="opt-step"><option value="1">1 minute</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option></select></label>
-            <label class="select-row"><span>Visible rows</span><select class="palm-ui-select palm-ui-field-appearance--filled" id="opt-rows"><option value="3" selected>3</option><option value="5">5</option><option value="7">7</option></select></label>
+          <div class="control-list" role="group" aria-label="Wheel options">
+            <div id="opt-month-display"></div>
+            <div id="opt-step"></div>
+            <div id="opt-rows"></div>
+            <div class="wheel-checks">
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="opt-time" checked><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Time</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="opt-clear" checked><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Clear</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="opt-now" checked><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Now</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="opt-loop"><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Loop</span></label>
+              <label class="palm-ui-checkbox" data-variant="outline"><span class="palm-ui-checkbox__box"><input class="palm-ui-checkbox__input" type="checkbox" id="opt-inline"><svg viewBox="0 0 21 21" class="palm-ui-checkbox__mark" aria-hidden="true" focusable="false"><path d="M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186"/></svg></span><span class="palm-ui-checkbox__label">Inline</span></label>
+            </div>
           </div>
-          <div class="wheel-live"><p class="eyebrow">Live DateTime</p><div id="playground-picker"></div><div class="value-row"><span>Value</span><code id="playground-value" aria-live="polite">null</code></div><p class="field-note">Dates are local civil values. The output also includes the corresponding ISO instant.</p></div>
+          <div class="wheel-live"><div id="playground-picker"></div><div class="value-row"><code id="playground-value" aria-live="polite">null</code></div></div>
         </article>
         <article class="palm-ui-card demo-panel bounded-panel">
-          <div><h3 class="palm-ui-card__heading">Cyclic bounds</h3><p class="palm-ui-card__description">This picker is limited to the current month. Loop past the last selectable date to return to the first.</p></div>
-          <div><div id="bounded-wheel-picker"></div><div class="value-row"><span>Selected</span><code id="bounded-wheel-value">null</code></div><div class="value-row"><span>Bounds</span><code id="bounded-wheel-bounds">—</code></div></div>
+          <div><h3 class="palm-ui-card__heading">Cyclic bounds</h3><code id="bounded-wheel-bounds" class="secondary-value">—</code></div>
+          <div><div id="bounded-wheel-picker"></div><div class="value-row"><code id="bounded-wheel-value" aria-live="polite">null</code></div></div>
         </article>
       </section>
-      <section id="more-pickers" class="section" aria-labelledby="more-title">
-        <div class="section-copy"><p class="eyebrow">03 / Specialized pickers</p><h2 id="more-title">Time, months and years.</h2><p>Use a smaller selection surface whenever a complete date is unnecessary.</p></div>
-        <div class="specialized-grid">
-          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Time</h3><p class="palm-ui-card__description">15-minute steps · 09:00–18:00.</p><div class="picker-mount" id="time-demo"></div><div class="value-row"><span>Value</span><code id="time-result" aria-live="polite">09:30</code></div></article>
-          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Month</h3><p class="palm-ui-card__description">Calendar view, with year navigation.</p><div class="picker-mount" id="month-demo"></div><div class="value-row"><span>Value</span><code id="month-result" aria-live="polite">2026-07</code></div></article>
-          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Year</h3><p class="palm-ui-card__description">Wheel view · 2000–2050.</p><div class="picker-mount" id="year-demo"></div><div class="value-row"><span>Value</span><code id="year-result" aria-live="polite">2026</code></div></article>
+      <section id="more-pickers" class="section" aria-labelledby="period-title">
+        <h2 id="period-title">Time &amp; period</h2>
+        <div class="example-grid specialized-grid">
+          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Time · 15 min</h3><div class="picker-mount" id="time-demo"></div><div class="value-row"><code id="time-result" aria-live="polite">09:30</code></div></article>
+          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Month</h3><div class="picker-mount" id="month-demo"></div><div class="value-row"><code id="month-result" aria-live="polite">2026-07</code></div></article>
+          <article class="palm-ui-card demo-panel"><h3 class="palm-ui-card__heading">Year</h3><div class="picker-mount" id="year-demo"></div><div class="value-row"><code id="year-result" aria-live="polite">2026</code></div></article>
         </div>
-        <article class="palm-ui-card demo-panel extended-panel"><div class="panel-top"><div><h3 class="palm-ui-card__heading">Two-month range</h3><p class="palm-ui-card__description">Choose a range across months. Use the month caption to jump to a different period.</p></div></div><div id="demo-extended-calendar"></div><div class="value-row"><span>Range</span><code id="extended-result" aria-live="polite">null</code></div></article>
       </section>
       <section id="editable-fields" class="section" aria-labelledby="editable-title">
-        <div class="section-copy"><p class="eyebrow">04 / Forms</p><h2 id="editable-title">Type it or pick it.</h2><p>Editable fields reject unavailable values, serialize through native HTML forms, and restore their initial value on reset.</p></div>
+        <h2 id="editable-title">Editable fields</h2>
         <article class="palm-ui-card demo-panel form-panel">
           <form id="example-form">
             <div class="form-grid"><div id="date-input-demo"></div><div id="time-input-demo"></div><div id="range-input-demo"></div><div id="period-input-demo"></div></div>
-            <div class="form-actions"><button type="submit" class="palm-ui-button palm-ui-button--primary">Submit form</button><button type="reset" class="palm-ui-button palm-ui-button--outline">Reset</button></div>
+            <div class="form-actions"><button type="submit" class="palm-ui-button palm-ui-button--primary">Submit</button><button type="reset" class="palm-ui-button palm-ui-button--ghost">Reset</button></div>
           </form>
-          <div class="result-panel"><p class="eyebrow">FormData</p><pre><code id="form-result" aria-live="polite">Submit to inspect the form values.</code></pre></div>
+          <div class="form-result"><h3 class="palm-ui-card__heading">FormData</h3><pre class="result-panel"><code id="form-result" aria-live="polite">{}</code></pre></div>
         </article>
       </section>
       <section id="api" class="section" aria-labelledby="api-title">
-        <div class="section-copy"><p class="eyebrow">05 / API</p><h2 id="api-title">A small, composable API.</h2><p>Use the DOM widgets directly, or import the framework-independent core for your own rendering layer.</p></div>
-        <div class="api-grid">
-          <article class="palm-ui-card code-card"><div class="code-heading"><div><h3 class="palm-ui-card__heading">DateTime</h3><p class="palm-ui-card__description">Wheel picker with local time.</p></div><button type="button" class="palm-ui-button palm-ui-button--ghost" data-copy="code-datetime">Copy</button></div><pre><code id="code-datetime">import { DatePicker } from '@shelamkoff/date-picker'
+        <h2 id="api-title">Usage</h2>
+        <article class="palm-ui-card demo-panel code-card">
+          <div class="code-heading"><code class="secondary-value">@shelamkoff/date-picker</code><button type="button" class="palm-ui-button palm-ui-button--ghost palm-ui-button--sm" data-copy="code-datetime">Copy</button></div>
+          <pre><code id="code-datetime">import { DatePicker } from '@shelamkoff/date-picker'
 import '@shelamkoff/date-picker/style.css'
 
 const picker = new DatePicker(host, {
@@ -120,30 +105,12 @@ const picker = new DatePicker(host, {
   onChange(value, reason) {
     console.log(value, reason)
   },
-})</code></pre></article>
-          <article class="palm-ui-card code-card"><div class="code-heading"><div><h3 class="palm-ui-card__heading">Headless controller</h3><p class="palm-ui-card__description">No browser or DOM required.</p></div><button type="button" class="palm-ui-button palm-ui-button--ghost" data-copy="code-headless">Copy</button></div><pre><code id="code-headless">import { createDatePicker } from '@shelamkoff/date-picker/core'
-
-const controller = createDatePicker({
-  enableTime: true,
-  minuteStep: 5,
-})
-
-controller.open()
-console.log(controller.snapshot.columns)</code></pre></article>
-          <article class="palm-ui-card code-card"><div class="code-heading"><div><h3 class="palm-ui-card__heading">Calendar range</h3><p class="palm-ui-card__description">Two months and direct period navigation.</p></div><button type="button" class="palm-ui-button palm-ui-button--ghost" data-copy="code-range">Copy</button></div><pre><code id="code-range">import { CalendarDatePicker } from '@shelamkoff/date-picker'
-
-const calendar = new CalendarDatePicker(host, {
-  mode: 'range',
-  months: 2,
-  inline: true,
-  monthYearNavigation: true,
-})</code></pre></article>
-        </div>
-        <p id="copy-status" class="palm-ui-sr-only" role="status"></p>
-        <div class="api-footer"><a class="palm-ui-button palm-ui-button--outline" href="https://github.com/Shelamkoff/date-picker#dom-widget">Full API reference</a><a class="palm-ui-button palm-ui-button--ghost" href="https://www.npmjs.com/package/@shelamkoff/date-picker">npm package</a></div>
+})</code></pre>
+          <p id="copy-status" class="palm-ui-sr-only" role="status"></p>
+        </article>
       </section>
     </main>
-    <footer><span>Date Picker · MIT licensed</span><span>Made with <a href="https://palmui.github.io/">Palm UI</a> · <a href="https://github.com/Shelamkoff/date-picker">Source on GitHub</a></span></footer>
+    <footer><span>MIT</span><a href="https://palmui.github.io/" class="palm-ui-link">Palm UI</a></footer>
   </div>
   <script type="module" src="./demo.js"></script>
 </body>

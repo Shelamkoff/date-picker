@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
-import { launchTestBrowser } from './browser-support.mjs'
+import { launchTestBrowser, chooseDemoOption } from './browser-support.mjs'
 
 // Visual regression probe for the real demo and its bundled CSS.
 // Screenshots are uploaded as CI artifacts, not committed to the repository.
@@ -15,12 +15,7 @@ try {
   for (const width of [320, 375, 768, 900, 1280]) {
     await page.setViewportSize({ width, height: width <= 375 ? 640 : 850 })
     await page.goto(url, { waitUntil: 'networkidle' })
-    for (const theme of ['dark', 'light']) {
-      if (theme === 'light') {
-        const toggle = page.locator('#theme-toggle')
-        if (!(await toggle.isVisible())) failures.push(`Theme toggle hidden at ${width}`)
-        else await toggle.click()
-      }
+    for (const theme of ['graphite']) {
       await page.locator('#calendar-modes').scrollIntoViewIfNeeded()
       await page.screenshot({ path: `${output}/${width}-${theme}-calendar.png` })
       const base = await page.evaluate(() => {
@@ -53,7 +48,7 @@ try {
           .sort((a, b) => b.right - a.right).slice(0, 15))
         failures.push(`Horizontal document overflow at ${width}/${theme}: ${base.scrollWidth}; offenders ${JSON.stringify(overflowing)}`)
       }
-      await page.locator('#cal-mode').selectOption('range')
+      await chooseDemoOption(page, 'cal-mode', 'Range')
       await page.locator('#cal-inline').check()
       await page.locator('#cal-week').check()
       await page.locator('#cal-live').scrollIntoViewIfNeeded()
@@ -169,7 +164,7 @@ try {
       hasArabicDigits: digits.includes(new Intl.NumberFormat('ar-EG', {useGrouping: false}).format(9)),
     }
   })
-  await page.screenshot({ path: `${output}/375-dark-rtl-calendar.png` })
+  await page.screenshot({ path: `${output}/375-graphite-rtl-calendar.png` })
   if (rtl.left < -2 || rtl.right > rtl.viewport + 2
     || rtl.documentWidth > rtl.viewport + 1
     || rtl.scrollWidth > rtl.clientWidth + 2

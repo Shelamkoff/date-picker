@@ -59,3 +59,11 @@ export async function launchTestBrowser({ rootDirectory } = {}) {
     throw error
   }
 }
+
+/** Choose through the real Palm UI combobox, never its hidden form control. */
+export async function chooseDemoOption(page, id, label) {
+  const host = page.locator('#' + id)
+  const trigger = host.getByRole('combobox')
+  await trigger.click()
+  await host.getByRole('option', { name: label, exact: true }).click()
+}

@@ -1,8 +1,22 @@
-import { DatePicker, CalendarDatePicker, TimePicker, createPeriodPicker, createDatePickerInput } from './dist/index.js'
+import { DatePicker, CalendarDatePicker, TimePicker, createPeriodPicker, createDatePickerInput, formatDateText } from './dist/index.js'
+import { mountSelect } from '@palmui/select'
 
 const byId = id => document.getElementById(id)
 
-let globalLight = false
+// The selection components own their popup, keyboard and accessibility state.
+const selections = {
+  'cal-mode': 'range', 'cal-locale': 'en-GB',
+  'opt-month-display': 'short', 'opt-step': '5', 'opt-rows': '3',
+}
+const mountSetting = (id, label, options, apply) => mountSelect(byId(id), {
+  label, options: options.map(([value, label]) => ({ value, label })),
+  modelValue: selections[id], searchable: false, nullable: false, toggleSelect: false,
+  appearance: 'filled', onChange(value) {
+    if (typeof value !== 'string' || value === selections[id]) return
+    selections[id] = value
+    apply()
+  },
+})
 const calendarValueText = value => {
   if (value instanceof Date) return value.toLocaleDateString();
   if (Array.isArray(value)) return value.map(calendarValueText).join(', ') || '[]';
@@ -12,13 +26,17 @@ const calendarValueText = value => {
 for (const mode of ['single', 'range', 'multiple']) {
   const host = byId('calendar-' + mode);
   const output = byId('calendar-' + mode + '-value');
-  new CalendarDatePicker(host, {
-    mode, locale: 'en-GB', clearable: true, showToday: true, closeOnSelect: mode === 'single',
+  const value = mode === 'single' ? new Date(2026, 6, 14)
+    : mode === 'range' ? { start: new Date(2026, 6, 13), end: new Date(2026, 6, 17) }
+    : [new Date(2026, 6, 14), new Date(2026, 6, 16)]
+  const picker = new CalendarDatePicker(host, {
+    value, mode, locale: 'en-GB', clearable: true, showToday: true, closeOnSelect: mode === 'single',
     maxSelections: mode === 'multiple' ? 7 : null,
     minRangeDays: 1,
     disabledDate: mode === 'range' ? date => date.getDay() === 0 : null,
     onChange(value) { output.textContent = calendarValueText(value) },
   });
+  output.textContent = calendarValueText(picker.value)
 }
 
 
@@ -35,10 +53,11 @@ const serialise = value => {
 }
 const updateLiveOutput = () => { byId('cal-result').textContent = JSON.stringify(serialise(livePicker.value), null, 2) }
 function configureLivePicker() {
-  const mode = byId('cal-mode').value
+  const mode = selections['cal-mode']
   const inline = byId('cal-inline').checked
+  byId('cal-months').disabled = mode !== 'range'
   const options = {
-    mode, inline, locale: byId('cal-locale').value, months: mode === 'range' && byId('cal-months').checked ? 2 : 1, monthYearNavigation: true, clearable: true, showToday: true, closeOnSelect: mode === 'single',
+    mode, inline, locale: selections['cal-locale'], months: mode === 'range' && byId('cal-months').checked ? 2 : 1, monthYearNavigation: true, clearable: true, showToday: true, closeOnSelect: mode === 'single',
     maxSelections: mode === 'multiple' ? 5 : null,
     showWeekNumbers: byId('cal-week').checked,
     fixedWeeks: byId('cal-fixed').checked,
@@ -62,24 +81,18 @@ function configureLivePicker() {
   }
   updateLiveOutput()
 }
-for (const id of ['cal-mode','cal-inline','cal-week','cal-fixed','cal-outside','cal-weekends','cal-months','cal-locale']) {
+for (const id of ['cal-inline','cal-week','cal-fixed','cal-outside','cal-weekends','cal-months']) {
   byId(id).addEventListener('change', configureLivePicker)
 }
 configureLivePicker()
+mountSetting('cal-mode', 'Selection', [['single','Single'],['range','Range'],['multiple','Multiple']], configureLivePicker)
+mountSetting('cal-locale', 'Locale', [['en-GB','English (UK)'],['en-US','English (US)'],['ru-RU','Русский'],['ar-EG','العربية']], configureLivePicker)
 
-const formatOutput = value => value ? `${value.toLocaleString()} · ${value.toISOString()}` : 'null'
+const formatOutput = (value, time = false) => value ? formatDateText(value, 'iso', time) : 'null'
 const formatDate = value => value.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
-const heroHost = byId('hero-picker')
-const heroPicker = new CalendarDatePicker(heroHost, {
-  inline: true, value: new Date(), locale: 'en-GB', monthYearNavigation: true,
-  clearable: true, showToday: true, pickerLabel: 'Live calendar',
-  onChange(value) { byId('hero-value').textContent = value ? civilISO(value) : 'null' },
-})
-byId('hero-value').textContent = heroPicker.value ? civilISO(heroPicker.value) : 'null'
-
 let playground = null
-let playgroundValue = null
+let playgroundValue = new Date(2026, 6, 14, 9, 30)
 const playgroundHost = byId('playground-picker')
 function mountPlayground() {
   if (playground) playgroundValue = playground.value
@@ -88,23 +101,27 @@ function mountPlayground() {
     value: playgroundValue,
     enableTime: byId('opt-time').checked,
     inline: byId('opt-inline').checked,
-    visibleRows: Number(byId('opt-rows').value),
+    visibleRows: Number(selections['opt-rows']),
     clearable: byId('opt-clear').checked,
     showNow: byId('opt-now').checked,
     loop: byId('opt-loop').checked,
-    monthDisplay: byId('opt-month-display').value,
-    minuteStep: Number(byId('opt-step').value),
+    monthDisplay: selections['opt-month-display'],
+    minuteStep: Number(selections['opt-step']),
     ariaLabel: 'Playground date picker',
     onChange(value) {
       playgroundValue = value
-      byId('playground-value').textContent = formatOutput(value)
+      byId('playground-value').textContent = formatOutput(value, byId('opt-time').checked)
     },
   })
   playgroundValue = playground.value
-  byId('playground-value').textContent = formatOutput(playgroundValue)
+  byId('playground-value').textContent = formatOutput(playgroundValue, byId('opt-time').checked)
 }
 mountPlayground()
-for (const id of ['opt-time','opt-clear','opt-now','opt-loop','opt-month-display','opt-step','opt-inline','opt-rows']) byId(id).addEventListener('change', mountPlayground)
+for (const id of ['opt-time','opt-clear','opt-now','opt-loop','opt-inline']) byId(id).addEventListener('change', mountPlayground)
+
+mountSetting('opt-month-display', 'Month labels', [['long','Names'],['short','Short names'],['numeric','Numbers'],['2-digit','Two digits']], mountPlayground)
+mountSetting('opt-step', 'Minute step', ['1','5','10','15','30'].map(value => [value, value + ' min']), mountPlayground)
+mountSetting('opt-rows', 'Visible rows', ['3','5','7'].map(value => [value,value]), mountPlayground)
 
 const rangeHost = byId('bounded-wheel-picker')
 const min = new Date()
@@ -145,14 +162,6 @@ const year = createPeriodPicker(byId('year-demo'), {
 })
 byId('year-result').textContent = year.value ?? 'null'
 
-const extended = new CalendarDatePicker(byId('demo-extended-calendar'), {
-  inline: true, mode: 'range', months: 2, monthYearNavigation: true,
-  locale: 'en-GB', clearable: true,
-  value: { start: new Date(2026, 6, 8), end: new Date(2026, 6, 14) },
-  onChange(value) { byId('extended-result').textContent = calendarValueText(value) },
-})
-byId('extended-result').textContent = calendarValueText(extended.value)
-
 createDatePickerInput(byId('date-input-demo'), {
   label: 'Date and time', name: 'datetime', format: 'iso', value: new Date(2026, 6, 14, 9, 30),
   options: { enableTime: true, minuteStep: 15, clearable: true },
@@ -175,16 +184,9 @@ byId('example-form').addEventListener('submit', event => {
 })
 byId('example-form').addEventListener('reset', event => {
   // Native input reset and the picker model restoration finish after dispatch.
-  setTimeout(() => { if (!event.defaultPrevented) byId('form-result').textContent = 'Form reset to initial values.' }, 0)
+  setTimeout(() => { if (!event.defaultPrevented) byId('form-result').textContent = '{}' }, 0)
 })
 
-byId('theme-toggle').addEventListener('click', () => {
-  globalLight = !globalLight
-  document.documentElement.dataset.palmTheme = globalLight ? 'paper' : 'midnight'
-  byId('theme-toggle').setAttribute('aria-pressed', String(globalLight))
-  byId('theme-toggle').textContent = globalLight ? 'Dark theme' : 'Light theme'
-  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--palm-color-bg-canvas').trim()
-})
 for (const control of document.querySelectorAll('[data-copy]')) {
   control.addEventListener('click', async () => {
     const source = byId(control.dataset.copy)
