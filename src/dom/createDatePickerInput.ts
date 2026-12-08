@@ -105,11 +105,12 @@ function mountInput<Value>(host: HTMLElement, options: {
 
   let open = Boolean(options.inline)
   let dirty = false
+  let draftText = ''
   let destroyed = false
   let committing = false
   let revision = 0
   let committedKey = ''
-  let resetTask: ReturnType<typeof setTimeout> | undefined
+  const resetTasks = new Set<ReturnType<typeof setTimeout>>()
   let eventRoot: Node | undefined
   let releaseOutside: (() => void) | undefined
   function invalid(value: boolean) {
@@ -118,7 +119,8 @@ function mountInput<Value>(host: HTMLElement, options: {
     else input.removeAttribute('aria-invalid')
   }
   function sync(value: Value) {
-    input.value = options.format(value)
+    draftText = options.format(value)
+    input.value = draftText
     committedKey = key(value)
     invalid(false)
     dirty = false
@@ -176,7 +178,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     if (!dirty || input.readOnly || input.disabled || destroyed || committing) return input.validity.valid
     committing = true
     try {
-      const value = options.parse(input.value.trim(), widget.value)
+      const value = options.parse(draftText.trim(), widget.value)
       if (value === undefined) { invalid(true); return false }
       const before = committedKey
       try { widget.setValue(value) }
@@ -189,7 +191,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   }
   const listen = { signal: events.signal }
   input.addEventListener('click', show, listen)
-  input.addEventListener('input', () => { bindEventRoot(); dirty = true; invalid(false) }, listen)
+  input.addEventListener('input', () => { bindEventRoot(); draftText = input.value; dirty = true; revision++; invalid(false) }, listen)
   element.addEventListener('focusin', bindEventRoot, listen)
   element.addEventListener('pointerdown', bindEventRoot, listen)
   input.addEventListener('blur', event => { if (!open && !element.contains(event.relatedTarget as Node | null)) commit() }, listen)
@@ -203,7 +205,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   }, listen)
   element.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.isComposing || (!open && !dirty)) return
-    event.preventDefault(); event.stopPropagation(); sync(widget.value); close(); input.focus({ preventScroll: true })
+    event.preventDefault(); event.stopPropagation(); revision++; sync(widget.value); close(); input.focus({ preventScroll: true })
   }, listen)
   const outside = (_event: Event, inside: boolean) => { if (!destroyed && !inside) { commit(); close() } }
   const submit = (event: Event) => {
@@ -214,12 +216,19 @@ function mountInput<Value>(host: HTMLElement, options: {
   const reset = (event: Event) => {
     const form = input.form
     if (!form || event.target !== form || destroyed) return
-    if (resetTask !== undefined) clearTimeout(resetTask)
-    resetTask = setTimeout(() => {
-      resetTask = undefined
+    const token = revision
+    const tree = element.getRootNode()
+    const task = setTimeout(() => {
+      resetTasks.delete(task)
       // DOM clears event.target after dispatch for events inside shadow trees.
-      // Capture the owner synchronously and check it again after native reset.
-      if (destroyed || event.defaultPrevented || form !== input.form) return
+      if (destroyed || event.defaultPrevented || form !== input.form || tree !== element.getRootNode()) return
+      // A newer explicit value or edit wins over a deferred native reset.
+      // Restore its text too: the form's default action can have overwritten
+      // the visible input while the reset event was still being dispatched.
+      if (revision !== token) {
+        input.value = draftText
+        return
+      }
       const before = committedKey
       widget.setValue(baseline)
       sync(widget.value)
@@ -227,6 +236,7 @@ function mountInput<Value>(host: HTMLElement, options: {
       close()
       if (before !== committedKey) options.onChange?.(widget.value, 'reset')
     }, 0)
+    resetTasks.add(task)
   }
   // The form may live in the document or in the input's shadow tree.
   function bindEventRoot() {
@@ -268,7 +278,8 @@ function mountInput<Value>(host: HTMLElement, options: {
     destroy() {
       if (destroyed) return
       destroyed = true; revision++
-      if (resetTask !== undefined) clearTimeout(resetTask)
+      for (const task of resetTasks) clearTimeout(task)
+      resetTasks.clear()
       events.abort()
       releaseOutside?.()
       releaseOutside = undefined

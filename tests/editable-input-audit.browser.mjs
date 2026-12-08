@@ -104,3 +104,56 @@ test('editable form listeners follow tree moves on interaction and explicit refr
     assert.deepEqual(result, { accepted: ['10:15'], committed: '10:15', reset: '09:30' })
   } finally { await page.close() }
 })
+
+
+test('deferred native reset does not overwrite newer values or drafts', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const form = document.createElement('form')
+      document.body.append(form)
+      const changes = []
+      const field = createDatePickerInput(form, { view: 'time', name: 'time', value: '09:30',
+        onChange: (value, reason) => changes.push([value, reason]) })
+      const tick = () => new Promise(resolve => setTimeout(resolve, 30))
+      const read = () => [field.value, field.input.value]
+      const edit = text => {
+        field.input.value = text
+        field.input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      try {
+        field.value = '10:00'
+        form.reset()
+        field.value = '11:00'
+        await tick()
+        const afterSet = read()
+        form.addEventListener('reset', () => { field.value = '12:00' }, { once: true })
+        form.reset()
+        await tick()
+        const duringReset = read()
+        form.reset()
+        edit('13:15')
+        await tick()
+        const afterEdit = read()
+        field.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        const committed = read()
+        form.reset()
+        form.addEventListener('reset', event => event.preventDefault(), { once: true })
+        form.reset()
+        await tick()
+        const resetThenCanceled = read()
+        return { afterSet, duringReset, afterEdit, committed, resetThenCanceled, changes }
+      } finally { field.destroy(); form.remove() }
+    })
+    assert.deepEqual(result, {
+      afterSet: ['11:00', '11:00'],
+      duringReset: ['12:00', '12:00'],
+      afterEdit: ['12:00', '13:15'],
+      committed: ['13:15', '13:15'],
+      resetThenCanceled: ['09:30', '09:30'],
+      changes: [['13:15', 'input'], ['09:30', 'reset']],
+    })
+  } finally { await page.close() }
+})
