@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { launchTestBrowser } from './browser-support.mjs'
+import { markerNames, retentionAudit } from './heap-retention.mjs'
 
 let browser, url
 before(async () => { ({ browser, url } = await launchTestBrowser()) })
@@ -15,6 +16,9 @@ async function fixture(page) {
   await page.goto(location)
   await page.evaluate(async () => {
     const { DatePicker, CalendarDatePicker, TimePicker, createPeriodPicker, createDatePickerInput } = await import('./dist/index.js')
+    class PickerLifetimeInstanceMarker {}
+    class PickerLifetimeElementMarker {}
+    class PickerLifetimeCallbackMarker { calls = 0 }
     const seed = () => new Date(2026, 6, 14, 12, 30)
     window.exercisePicker = (family, shadowMode, changes) => {
       const outer = document.createElement('div')
@@ -30,7 +34,8 @@ async function fixture(page) {
       const keep = document.createElement('span')
       keep.textContent = 'consumer-owned'
       host.append(keep); form.append(host)
-      const onChange = () => changes.count++
+      const callbackMarker = new PickerLifetimeCallbackMarker()
+      const onChange = () => { callbackMarker.calls++; changes.count++ }
       const date = { value: seed(), now: seed, onChange, pastYears: 2, futureYears: 2 }
       const picker = family === 'wheel' ? new DatePicker(host, { ...date, enableTime: true })
         : family === 'calendar' ? new CalendarDatePicker(host, { ...date, monthYearNavigation: true, months: 2 })
@@ -39,6 +44,8 @@ async function fixture(page) {
         : family === 'period-wheel' ? createPeriodPicker(host, { view: 'wheel', value: '2026-07', onChange })
         : createDatePickerInput(host, { view: 'time', name: 'time', value: '12:30', onChange })
       const element = picker.element
+      Object.defineProperty(picker, '__lifecycleProbe', { value: new PickerLifetimeInstanceMarker() })
+      Object.defineProperty(element, '__lifecycleProbe', { value: new PickerLifetimeElementMarker() })
       picker.open?.()
       const calendar = element.querySelector('.sdp-calendar__caption')
       if (family === 'calendar') calendar?.click()
@@ -188,5 +195,29 @@ test('Chromium DOM counters stay bounded after two batches of active lifecycle o
     assert.ok(second.nodes <= baseline.nodes + 100, 'DOM nodes grew after GC')
     assert.ok(second.jsEventListeners <= baseline.jsEventListeners + 12, 'DOM listeners grew after GC')
     await session.detach()
+  } finally { await page.close() }
+})
+
+
+test('Chromium heap snapshots detect live picker objects and release all marked lifetime objects', { skip: (process.env.BROWSER ?? 'chromium') !== 'chromium', timeout: 120_000 }, async () => {
+  const page = await browser.newPage({ reducedMotion: 'no-preference', timezoneId: 'UTC' })
+  try {
+    await fixture(page)
+    const session = await page.context().newCDPSession(page)
+    try {
+      const families = ['wheel', 'calendar', 'time', 'period-calendar', 'period-wheel', 'editable']
+      const result = await retentionAudit(page, session, families, 60)
+      console.log('Heap retention audit:', JSON.stringify(result))
+      for (const name of markerNames) {
+        assert.equal(result.baseline.counts[name], 0, name + ' baseline')
+        assert.equal(result.live.counts[name], families.length, name + ' positive control')
+        for (const snapshot of [result.released, ...result.batches]) assert.equal(snapshot.counts[name], 0, name + ' retained after destruction')
+      }
+      for (const name of Object.keys(result.baseline.counts)) {
+        for (const snapshot of [result.released, ...result.batches]) {
+          assert.ok(snapshot.counts[name] <= result.baseline.counts[name], name + ' object count grew')
+        }
+      }
+    } finally { await session.detach() }
   } finally { await page.close() }
 })
