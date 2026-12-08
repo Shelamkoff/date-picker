@@ -91,8 +91,12 @@ export class WheelColumn {
       this.#resizeObserver = new window.ResizeObserver(() => {
         const height = element.clientHeight
         if (height === this.#layoutHeight) return
+        const previous = this.#layoutHeight
         this.#layoutHeight = height
-        if (height > 0) this.recenter()
+        // Opening and item changes already recenter synchronously. An initial
+        // observer notification must not cancel the user's first wheel gesture.
+        if (previous > 0 && height > 0 && !this.#motion.isMoving
+          && this.#settleTimer === undefined && !this.#inputBuffer) this.recenter()
       })
       this.#resizeObserver.observe(element)
     }
@@ -327,7 +331,7 @@ export class WheelColumn {
   }
 
   #canConsumeDelta(delta: number): boolean {
-    if (this.#hasLoopingItems()) return true
+    if (this.#hasLoopingItems()) return this.#items.length > 1
     const target = this.#motion.target
     const next = this.#clampVirtualPosition(target + delta)
     return Math.abs(next - target) > POSITION_EPSILON

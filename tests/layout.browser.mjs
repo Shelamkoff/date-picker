@@ -206,7 +206,7 @@ try {
         const selector = inline
           ? '.sdp-calendar__header > *, .sdp-calendar__footer > button:not([hidden])'
           : '.sdp-datepicker__control'
-        const clipped = [...picker.element.querySelectorAll(selector)].some(node => {
+        const clipped = [...picker.element.querySelectorAll(selector)].filter(node => getComputedStyle(node).display !== 'none').some(node => {
           const rect = node.getBoundingClientRect()
           return rect.left < box.left - 1 || rect.right > box.right + 1
             || node.scrollWidth > node.clientWidth + 1
@@ -240,6 +240,7 @@ try {
     const scrollWorks = !hasScrollableWeeks || grid.scrollLeft !== 0
     grid.scrollLeft = 0
     const controls = [...picker.querySelectorAll('.sdp-calendar__header > *, .sdp-calendar__footer > button:not([hidden])')]
+      .filter(control => getComputedStyle(control).display !== 'none')
       .map(control => {
         const rect = control.getBoundingClientRect()
         return {

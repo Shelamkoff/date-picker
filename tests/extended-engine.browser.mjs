@@ -23,3 +23,23 @@ test('time and calendar extensions mount and destroy without replacing host cont
   assert.deepEqual(result,{initial:'09:30',updated:'10:15',range:[10,20],preserved:true})
  }finally{await page.close()}
 })
+
+test('two-month calendars keep intrinsic width and hide the second month in narrow containers',async()=>{
+ const page=await browser.newPage({viewport:{width:1000,height:800},timezoneId:'UTC'})
+ try{
+  await page.goto(url)
+  const result=await page.evaluate(async()=>{
+    const {CalendarDatePicker}=await import('./dist/index.js')
+    const host=document.createElement('div');host.style.display='inline-block';document.body.append(host)
+    const calendar=new CalendarDatePicker(host,{inline:true,mode:'range',months:2,value:{start:new Date(2026,6,10),end:null}})
+    const second=host.querySelector('.sdp-calendar__grid--next')
+    const intrinsic=calendar.element.getBoundingClientRect().width
+    host.style.width='620px';const wide=getComputedStyle(second).display!=='none'
+    host.style.width='280px';const narrow=getComputedStyle(second).display==='none'
+    calendar.destroy();host.remove();return {intrinsic,wide,narrow}
+  })
+  assert.ok(result.intrinsic>100)
+  assert.equal(result.wide,true)
+  assert.equal(result.narrow,true)
+ }finally{await page.close()}
+})

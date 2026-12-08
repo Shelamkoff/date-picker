@@ -359,7 +359,7 @@
 .sdp-calendar__nav--previous::before { rotate: -135deg; }
 .sdp-calendar__nav--next:dir(rtl)::before { rotate: -135deg; }
 .sdp-calendar__nav--previous:dir(rtl)::before { rotate: 45deg; }
-.sdp-datepicker__calendar-popover { container-type: inline-size; }
+.sdp-datepicker__calendar-popover.sdp-calendar--two-months { container-type: inline-size; contain-intrinsic-inline-size: 33rem; }
 .sdp-datepicker--calendar .sdp-calendar--two-months { width: min(33rem, calc(100vw - 1rem)); }
 .sdp-datepicker--inline .sdp-calendar--two-months { width: 100%; max-width: 100%; }
 .sdp-calendar__grid--next, .sdp-calendar__title--next { display: none; }
