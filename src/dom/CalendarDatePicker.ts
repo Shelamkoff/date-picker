@@ -119,7 +119,7 @@ function createCalendarLabels(locale: string): CalendarLabels {
 
 const SELECTION_OPTION_KEYS = [
   'mode', 'minDate', 'maxDate', 'disabledDate', 'maxSelections', 'minRangeDays',
-  'maxRangeDays', 'weekStartsOn', 'fixedWeeks', 'now',
+  'maxRangeDays', 'rangeValidationBudget', 'weekStartsOn', 'fixedWeeks', 'now',
 ] as const
 
 function mergeSelectionOptions(previous: CalendarSelectionOptions, patch: CalendarSelectionOptions): CalendarSelectionOptions {
@@ -929,7 +929,8 @@ export class CalendarDatePicker {
     // option callbacks: update({ disabledDate: null }) must be able to recover
     // from a predicate which has started throwing. User callbacks run only
     // after the candidate has the proposed options and value.
-    const candidate = new CalendarSelectionController({ mode: this.mode, now: () => new Date(0) }, this.#model.value)
+    const candidate = new CalendarSelectionController({ mode: this.mode, now: () => new Date(0),
+      rangeValidationBudget: this.#selectionOptions.rangeValidationBudget ?? 36_600 }, this.#model.value)
     candidate.setMonth(this.#model.year, this.#model.month)
     candidate.update({ ...options, now: options.now ?? null }, state)
     return candidate

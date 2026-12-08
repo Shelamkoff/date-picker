@@ -13,6 +13,8 @@ export interface CalendarSelectionOptions {
   readonly maxSelections?: number | null
   readonly minRangeDays?: number
   readonly maxRangeDays?: number | null
+  /** Maximum inclusive span evaluated synchronously, including previews. */
+  readonly rangeValidationBudget?: number
   readonly weekStartsOn?: number
   readonly fixedWeeks?: boolean
   readonly now?: (() => Date) | null
@@ -151,6 +153,7 @@ interface ResolvedOptions {
   readonly maxSelections: number | null
   readonly minRangeDays: number
   readonly maxRangeDays: number | null
+  readonly rangeValidationBudget: number
   readonly weekStartsOn: number
   readonly fixedWeeks: boolean
   readonly now: () => Date
@@ -178,13 +181,14 @@ function resolveOptions(input: CalendarSelectionOptions, previous?: ResolvedOpti
   if (maxRangeDays !== null && positiveInteger(maxRangeDays, 'maxRangeDays') < minRangeDays) {
     throw new RangeError('maxRangeDays must be at least minRangeDays')
   }
+  const rangeValidationBudget = positiveInteger(input.rangeValidationBudget ?? previous?.rangeValidationBudget ?? 36_600, 'rangeValidationBudget')
   const weekStartsOn = input.weekStartsOn ?? previous?.weekStartsOn ?? 1
   if (!Number.isInteger(weekStartsOn) || weekStartsOn < 0 || weekStartsOn > 6) throw new RangeError('weekStartsOn must be 0…6')
   const now = input.now === undefined ? previous?.now ?? (() => new Date()) : input.now ?? (() => new Date())
   if (typeof now !== 'function') throw new TypeError('now must be a function or null')
   return {
     minDate, maxDate,
-    disabledDate, maxSelections, minRangeDays, maxRangeDays, weekStartsOn,
+    disabledDate, maxSelections, minRangeDays, maxRangeDays, rangeValidationBudget, weekStartsOn,
     fixedWeeks: input.fixedWeeks ?? previous?.fixedWeeks ?? false, now,
   }
 }
@@ -319,13 +323,14 @@ export class CalendarSelectionController {
     const first = Math.min(start, end)
     const last = Math.max(start, end)
     const length = last - first + 1
-    if (length < this.#options.minRangeDays || (this.#options.maxRangeDays !== null && length > this.#options.maxRangeDays)) return false
+    if (length > this.#options.rangeValidationBudget || length < this.#options.minRangeDays
+      || (this.#options.maxRangeDays !== null && length > this.#options.maxRangeDays)) return false
     if (!this.#selectable(first) || !this.#selectable(last)) return false
     // Endpoints already establish the inclusive bounds. Interior days still
     // need checking: timezone transitions can skip an entire local date, and
     // an opaque disabledDate predicate may exclude any day in the interval.
     // Without a predicate, avoid constructing and normalizing each selection.
-    // Consumers can explicitly bound this linear work through maxRangeDays.
+    // The validation budget bounds this linear work even when maxRangeDays is unset.
     if (this.#options.disabledDate) {
       // Predicates may be dynamic; never reuse their results across actions.
       for (let n = first + 1; n < last; n += 1) {
