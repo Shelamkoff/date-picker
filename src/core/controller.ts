@@ -1,3 +1,4 @@
+import { NotificationQueue } from './notification-queue.js'
 import { currentTimeZoneState } from './time-zone.js'
 import {
   clampDate,
@@ -140,8 +141,11 @@ export class DatePickerController {
   #draft: Date
   #open = false
   #listeners = new Set<DatePickerListener>()
-  #pendingEvents: Array<{ event: DatePickerEvent; snapshot: DatePickerSnapshot }> = []
-  #emitting = false
+  readonly #notifications = new NotificationQueue<{ event: DatePickerEvent; snapshot: DatePickerSnapshot }>(pending => {
+    for (const listener of [...this.#listeners]) {
+      listener(cloneEvent(pending.event), cloneSnapshot(pending.snapshot))
+    }
+  })
   #readingNow = false
   #revision = 0
   #snapshotCache: SnapshotCache | null = null
@@ -339,21 +343,7 @@ export class DatePickerController {
 
   #emit(event: DatePickerEvent): void {
     if (this.#listeners.size === 0) return
-    this.#pendingEvents.push({ event: cloneEvent(event), snapshot: this.snapshot })
-    if (this.#emitting) return
-    this.#emitting = true
-    try {
-      // Deliver each complete event before a subscriber-triggered mutation.
-      for (let index = 0; index < this.#pendingEvents.length; index += 1) {
-        const pending = this.#pendingEvents[index]!
-        for (const listener of [...this.#listeners]) {
-          listener(cloneEvent(pending.event), cloneSnapshot(pending.snapshot))
-        }
-      }
-    } finally {
-      this.#pendingEvents = []
-      this.#emitting = false
-    }
+    this.#notifications.publish({ event: cloneEvent(event), snapshot: this.snapshot })
   }
 
   #syncTimeZone(): void {

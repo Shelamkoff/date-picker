@@ -48,3 +48,25 @@ test('a throwing subscriber does not leave queued stale events', () => {
   picker.select(localDate(2026, 0, 4))
   assert.deepEqual(seen, [4])
 })
+
+
+test('wheel controller delivers a long nested change chain with consistent snapshots', () => {
+  const picker = new DatePickerController({ pastYears: 1, futureYears: 1 }, localDate(2026, 0, 1))
+  const count = 5000
+  let triggered = 0, delivered = 0
+  picker.subscribe(event => {
+    if (event.type !== 'change') return
+    triggered++
+    if (triggered < count) picker.select('day', event.value.getDate() === 1 ? 2 : 1)
+  })
+  picker.subscribe((event, snapshot) => {
+    if (event.type !== 'change') return
+    delivered++
+    assert.equal(event.value.getDate(), delivered % 2 === 1 ? 2 : 1)
+    assert.equal(snapshot.value.getTime(), event.value.getTime())
+  })
+  picker.select('day', 2)
+  assert.equal(delivered, count)
+  assert.equal(triggered, count)
+  assert.equal(picker.value.getDate(), 1)
+})
