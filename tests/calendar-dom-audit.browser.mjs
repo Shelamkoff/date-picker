@@ -756,3 +756,31 @@ test('moving onto a disabled day removes the pending range preview', async () =>
   })
   assert.deepEqual(result, { before: ['15', '16', '17', '18'], after: [], end: null })
 })
+
+
+test('calendar change event retains its action mode across synchronous callback updates', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const events = []
+    host.addEventListener('date-picker-change', ({ detail }) => {
+      events.push({ mode: detail.mode, reason: detail.reason, day: detail.value.getDate() })
+    })
+    const picker = new CalendarDatePicker(host, {
+      mode: 'single', inline: true, now: () => new Date(2026, 9, 9, 12),
+      onChange(value) {
+        value.setDate(1)
+        picker.update({ mode: 'multiple', value: [new Date(2026, 9, 20)] })
+      },
+    })
+    try {
+      picker.selectToday()
+      return { events, mode: picker.mode, value: picker.value.map(date => date.getDate()) }
+    } finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, {
+    events: [{ mode: 'single', reason: 'today', day: 9 }],
+    mode: 'multiple', value: [20],
+  })
+})

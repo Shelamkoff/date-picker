@@ -537,12 +537,13 @@ export class CalendarDatePicker {
     // or synchronously replace the widget's value.
     const value = this.#model.value
     const eventValue = this.#model.value
+    const mode = this.mode
     this.#view.onChange?.(value, reason)
     const EventConstructor = this.#document.defaultView?.CustomEvent ?? globalThis.CustomEvent
     if (EventConstructor) {
       this.host.dispatchEvent(new EventConstructor('date-picker-change', {
         bubbles: true, composed: true,
-        detail: { value: eventValue, reason, mode: this.mode },
+        detail: { value: eventValue, reason, mode },
       }))
     }
   }
