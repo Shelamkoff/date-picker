@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile, mkdir, copyFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -78,6 +79,31 @@ new CalendarDatePicker(host, { mode: 'invalid' })
   }
   const metadata = JSON.parse(await readFile(resolve(consumer, 'node_modules/@shelamkoff/date-picker/package.json'), 'utf8'))
   assert.deepEqual(metadata.dependencies ?? {}, {})
+  assert.equal(metadata.name, '@shelamkoff/date-picker')
+  assert.equal(metadata.version, packed.version)
+  assert.equal(metadata.publishConfig?.access, 'public')
+  assert.equal(metadata.publishConfig?.registry, 'https://registry.npmjs.org/')
+
+  // Preserve the very same archive installed by the isolated consumer smoke
+  // test, not a second archive produced by a later build.
+  const artifactDir = process.env.RELEASE_PACKAGE_DIR
+  if (artifactDir) {
+    const revision = process.env.GITHUB_SHA ?? ''
+    assert.match(revision, /^[a-f0-9]{40}$/, 'Release archive requires an exact GitHub revision')
+    const archive = resolve(temporary, packed.filename)
+    const bytes = await readFile(archive)
+    const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+    assert.equal(integrity, packed.integrity, 'Archive integrity differs from npm pack metadata')
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const output = resolve(artifactDir)
+    await mkdir(output, { recursive: true })
+    await copyFile(archive, resolve(output, packed.filename))
+    await writeFile(resolve(output, 'SHA256SUMS'), sha256 + '  ' + packed.filename + '\n')
+    await writeFile(resolve(output, 'release.json'), JSON.stringify({
+      name: metadata.name, version: metadata.version, revision,
+      filename: packed.filename, integrity, sha256,
+    }, null, 2) + '\n')
+  }
   console.log(JSON.stringify({ name: packed.name, version: packed.version, files: paths.size,
     packedBytes: packed.size, unpackedBytes: packed.unpackedSize, runtimeDependencies: 0,
     ssrImports: 'passed', coreTypesWithoutDOM: 'passed', widgetTypes: 'passed', cssExport: 'passed' }))
