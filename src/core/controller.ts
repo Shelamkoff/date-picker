@@ -141,6 +141,7 @@ export class DatePickerController {
   #listeners = new Set<DatePickerListener>()
   #pendingEvents: Array<{ event: DatePickerEvent; snapshot: DatePickerSnapshot }> = []
   #emitting = false
+  #readingNow = false
   #revision = 0
   #snapshotCache: SnapshotCache | null = null
   #yearsCache: ColumnCache | null = null
@@ -216,6 +217,7 @@ export class DatePickerController {
   }
 
   setValue(value: Date | null): void {
+    this.#assertMutationAllowed()
     this.#syncTimeZone()
     if (value != null && !isValidDate(value)) {
       throw new RangeError('value must be null or a valid Date')
@@ -236,6 +238,7 @@ export class DatePickerController {
   }
 
   configure(options: DatePickerOptions, state?: { readonly value: Date | null }): void {
+    this.#assertMutationAllowed()
     this.#syncTimeZone()
     const configuration = resolveConfiguration(this.#options, options)
     const hasValue = state !== undefined
@@ -261,6 +264,7 @@ export class DatePickerController {
   }
 
   open(seed?: Date): void {
+    this.#assertMutationAllowed()
     this.#syncTimeZone()
     const source = this.#value ?? seed ?? this.#readNow()
     this.#draft = this.#normalizeSelectableSeed(source, this.#options, this.#boundsValue)
@@ -270,6 +274,7 @@ export class DatePickerController {
   }
 
   close(): void {
+    this.#assertMutationAllowed()
     if (!this.#open) return
     this.#open = false
     this.#touch()
@@ -277,6 +282,7 @@ export class DatePickerController {
   }
 
   resetDraft(seed?: Date): void {
+    this.#assertMutationAllowed()
     this.#syncTimeZone()
     const source = this.#value ?? seed ?? this.#readNow()
     this.#draft = this.#normalizeSelectableSeed(source, this.#options, this.#boundsValue)
@@ -285,6 +291,7 @@ export class DatePickerController {
   }
 
   clear(): void {
+    this.#assertMutationAllowed()
     this.#syncTimeZone()
     if (this.#value === null) return
     this.#value = null
@@ -293,11 +300,13 @@ export class DatePickerController {
   }
 
   selectNow(): Date {
+    this.#assertMutationAllowed()
     this.#syncTimeZone()
     return this.#commit(this.#readNow(), 'now')
   }
 
   select(part: DatePart, value: number): boolean {
+    this.#assertMutationAllowed()
     this.#syncTimeZone()
     const parts = dateToParts(this.#draft)
     if (!this.#partAllowed(part, value, parts)) return false
@@ -367,10 +376,20 @@ export class DatePickerController {
     this.#snapshotCache = null
   }
 
+  #assertMutationAllowed(): void {
+    if (this.#readingNow) throw new Error('Wheel clock callback must not mutate its controller')
+  }
+
   #readNow(): Date {
-    const value = this.#options.now()
-    if (!isValidDate(value)) throw new RangeError('options.now() must return a valid Date')
-    return cloneDate(value)
+    this.#assertMutationAllowed()
+    this.#readingNow = true
+    try {
+      const value = this.#options.now()
+      if (!isValidDate(value)) throw new RangeError('options.now() must return a valid Date')
+      return cloneDate(value)
+    } finally {
+      this.#readingNow = false
+    }
   }
 
   #isOutOfRange(): boolean {

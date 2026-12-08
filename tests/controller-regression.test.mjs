@@ -221,3 +221,31 @@ test('enabling reduced motion during a snap completes it exactly once', () => {
   assert.equal(motion.position, 40)
   assert.equal(motion.phase, 'idle')
 })
+
+
+test('wheel clock callbacks cannot recursively mutate the controller or leave it partially changed', () => {
+  const seed = localDate(2026, 8, 8, 12, 30)
+  let operation = () => {}
+  const controller = new DatePickerController({ enableTime: true, now: () => { operation(); return seed } }, seed)
+  const initial = controller.snapshot
+  const events = []
+  controller.subscribe(event => events.push(event))
+  for (const nested of [
+    () => controller.clear(),
+    () => controller.selectNow(),
+    () => controller.close(),
+    () => controller.setOptions({ minuteStep: 15 }),
+    () => controller.setValue(null),
+    () => controller.select('day', 9),
+    () => controller.open(),
+    () => controller.resetDraft(),
+  ]) {
+    operation = nested
+    assert.throws(() => controller.selectNow(), /clock callback must not mutate/)
+    assert.deepEqual(controller.snapshot, initial)
+    assert.deepEqual(events, [])
+  }
+  operation = () => { assert.equal(controller.value?.getTime(), seed.getTime()) }
+  assert.equal(controller.selectNow().getTime(), seed.getTime())
+  assert.deepEqual(events, [])
+})
