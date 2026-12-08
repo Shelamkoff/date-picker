@@ -8,19 +8,26 @@ type NodeRuntime = {
 }
 const runtime = globalThis as typeof globalThis & { process?: NodeRuntime }
 let cachedSetting: string | undefined
-let cachedZone: string | undefined
+interface TimeZoneState {
+  readonly key: string | undefined
+  readonly zone: string | undefined
+}
+let cachedState: TimeZoneState | undefined
 
-export function currentTimeZone(): string | undefined {
+export function currentTimeZoneState(): TimeZoneState {
   const process = runtime.process
   const setting = process?.release?.name === 'node' && process.versions?.node ? process.env?.TZ : undefined
   if (typeof setting === 'string' && setting.length > 0) {
-    if (setting === cachedSetting && cachedZone !== undefined) return cachedZone
+    if (setting === cachedSetting && cachedState !== undefined) return cachedState
     const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
     cachedSetting = setting
-    cachedZone = zone
-    return zone
+    // Distinct POSIX TZ settings can have different offsets while Intl
+    // reports undefined (or the same canonical zone). Keep their identity.
+    cachedState = { key: 'node:' + setting, zone }
+    return cachedState
   }
   cachedSetting = undefined
-  cachedZone = undefined
-  return new Intl.DateTimeFormat().resolvedOptions().timeZone
+  cachedState = undefined
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+  return { key: zone === undefined ? undefined : 'platform:' + zone, zone }
 }

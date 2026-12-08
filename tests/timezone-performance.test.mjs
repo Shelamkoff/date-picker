@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { DatePickerController } from '../dist/core/index.js'
-import { currentTimeZone } from '../dist/core/time-zone.js'
+import { currentTimeZoneState } from '../dist/core/time-zone.js'
 
 test('explicit Node TZ avoids repeated Intl construction and refreshes on synchronous changes', () => {
   const previous = process.env.TZ
@@ -36,14 +36,14 @@ test('explicit Node TZ avoids repeated Intl construction and refreshes on synchr
     assert.equal(constructions - start, 2)
     delete process.env.TZ
     const beforeUnset = constructions
-    assert.equal(currentTimeZone(), new Native().resolvedOptions().timeZone)
-    assert.equal(currentTimeZone(), new Native().resolvedOptions().timeZone)
+    assert.equal(currentTimeZoneState().zone, new Native().resolvedOptions().timeZone)
+    assert.equal(currentTimeZoneState().zone, new Native().resolvedOptions().timeZone)
     assert.equal(constructions - beforeUnset, 2)
     console.log('10,000 value + snapshot reads with explicit TZ:', elapsed.toFixed(2), 'ms')
   } finally {
     Intl.DateTimeFormat = Native
     if (previous === undefined) delete process.env.TZ
     else process.env.TZ = previous
-    currentTimeZone()
+    currentTimeZoneState()
   }
 })

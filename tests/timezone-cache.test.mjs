@@ -43,3 +43,23 @@ test('date-only wheel re-normalizes bounds and its value in the new default time
     else process.env.TZ = previous
   }
 })
+
+
+test('distinct explicit POSIX zones invalidate caches even when Intl cannot name them', () => {
+  const previous = process.env.TZ
+  try {
+    process.env.TZ = 'UTC+3'
+    const instant = new Date('2024-01-15T12:30:00Z')
+    const picker = new DatePickerController({ enableTime: true }, instant)
+    assert.equal(picker.snapshot.parts.hour, 9)
+    process.env.TZ = 'UTC-9'
+    assert.equal(picker.snapshot.parts.hour, 21)
+    assert.deepEqual(picker.snapshot.parts, dateToParts(instant))
+    assert.equal(picker.value?.getTime(), instant.getTime())
+    process.env.TZ = 'UTC+3'
+    assert.equal(picker.snapshot.parts.hour, 9)
+  } finally {
+    if (previous === undefined) delete process.env.TZ
+    else process.env.TZ = previous
+  }
+})

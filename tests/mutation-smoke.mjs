@@ -16,7 +16,7 @@ const mutations = [
   ['calendar discards nested notifications', 'core/calendar-selection.js', 'index < this.#pendingEvents.length', 'index < 1', 'reentrant-events.test.mjs'],
   ['wheel discards nested notifications', 'core/controller.js', 'index < this.#pendingEvents.length', 'index < 1', 'reentrant-events.test.mjs'],
   ['wheel ignores default-zone changes', 'core/controller.js', 'zone === this.#timeZone', 'true', 'timezone-cache.test.mjs'],
-  ['default-zone cache is bypassed', 'core/time-zone.js', 'setting === cachedSetting && cachedZone !== undefined', 'false', 'timezone-performance.test.mjs'],
+  ['default-zone cache is bypassed', 'core/time-zone.js', 'setting === cachedSetting && cachedState !== undefined', 'false', 'timezone-performance.test.mjs'],
   ['repeated local minutes lose their second occurrence', 'core/calendar.js', 'offset === primaryOffset', 'true', 'core-audit-fold.test.mjs'],
   ['large ordinals lose exact arithmetic', 'core/calendar-selection.js', 'if (!Number.isSafeInteger(z))', 'if (false)', 'calendar-core-audit-integer.test.mjs'],
 ]

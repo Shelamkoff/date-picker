@@ -1,4 +1,4 @@
-import { currentTimeZone } from './time-zone.js'
+import { currentTimeZoneState } from './time-zone.js'
 import {
   clampDate,
   cloneDate,
@@ -133,7 +133,7 @@ function nearestCandidate(candidates: readonly Date[], reference: number): Date 
 }
 
 export class DatePickerController {
-  #timeZone = currentTimeZone()
+  #timeZone = currentTimeZoneState().key
   #options: ResolvedDatePickerOptions
   #boundsValue: DateBounds
   #value: Date | null
@@ -359,7 +359,7 @@ export class DatePickerController {
   #syncTimeZone(): void {
     // Intl captures the current default zone. Comparing only the current UTC
     // offset misses zones that agree today but have different historical rules.
-    const zone = currentTimeZone()
+    const zone = currentTimeZoneState().key
     if (zone === this.#timeZone) return
     const bounds = normalizeBounds(this.#options.minDate, this.#options.maxDate, this.#options.enableTime)
     const value = this.#value === null ? null : this.#normalizeSelectableSeed(this.#value, this.#options, bounds)
