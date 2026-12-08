@@ -49,6 +49,8 @@ export class WheelColumn {
   #interactive = false
   #destroyed = false
   #motionPreference: MediaQueryList | null = null
+  #resizeObserver?: ResizeObserver
+  #layoutHeight = 0
 
   constructor(options: WheelColumnOptions) {
     const ownerDocument = options.document ?? globalThis.document
@@ -70,12 +72,8 @@ export class WheelColumn {
     element.tabIndex = 0
     element.style.width = options.columnWidth ?? '4rem'
     element.style.setProperty('--sdp-item-height', `${this.#itemHeight}px`)
-    element.style.setProperty('--sdp-visible-items', String(this.#visibleItems))
-    element.style.setProperty(
-      '--sdp-spacer-height',
-      `${((this.#visibleItems - 1) / 2) * this.#itemHeight}px`,
-    )
     this.element = element
+    this.#syncRowGeometry()
 
     const window = ownerDocument.defaultView
     this.#motionPreference = window?.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null
@@ -88,6 +86,16 @@ export class WheelColumn {
       epsilon: 0.5,
       reducedMotion: this.#motionPreference?.matches ?? false,
     })
+
+    if (window?.ResizeObserver) {
+      this.#resizeObserver = new window.ResizeObserver(() => {
+        const height = element.clientHeight
+        if (height === this.#layoutHeight) return
+        this.#layoutHeight = height
+        if (height > 0) this.recenter()
+      })
+      this.#resizeObserver.observe(element)
+    }
 
     element.addEventListener('scroll', this.#handleScroll, { passive: true })
     element.addEventListener('wheel', this.#handleWheel, { passive: false })
@@ -110,6 +118,23 @@ export class WheelColumn {
     this.#render()
     if (this.#interactive) this.#queueRecenter()
   }
+
+  setVisibleItems(value: number): void {
+    const rows = normalizeVisibleItems(value)
+    if (rows === this.#visibleItems) return
+    this.#visibleItems = rows
+    this.cancelPendingSelection()
+    this.#syncRowGeometry()
+    this.#render()
+    this.#queueRecenter()
+  }
+
+  #syncRowGeometry(): void {
+    this.element.style.setProperty('--sdp-visible-items', String(this.#visibleItems))
+    this.element.style.setProperty('--sdp-spacer-height', `${this.#spacerHeight()}px`)
+  }
+
+  #spacerHeight(): number { return ((this.#visibleItems - 1) / 2) * this.#itemHeight }
 
   setItems(items: readonly WheelItem[], value: number): void {
     this.#clearInput()
@@ -172,6 +197,7 @@ export class WheelColumn {
     this.#destroyed = true
     this.#interactive = false
     this.cancelPendingSelection()
+    this.#resizeObserver?.disconnect()
     this.#motionPreference?.removeEventListener?.('change', this.#handleMotionPreferenceChange)
     this.element.removeEventListener('scroll', this.#handleScroll)
     this.element.removeEventListener('wheel', this.#handleWheel)
@@ -188,12 +214,16 @@ export class WheelColumn {
     this.#motion.cancel()
 
     const fragment = this.#document.createDocumentFragment()
-    const topSpacer = this.#document.createElement('div')
-    topSpacer.className = 'sdp-wheel__spacer'
-    topSpacer.setAttribute('aria-hidden', 'true')
-    fragment.append(topSpacer)
-
-    const cycles = this.#cycleCount()
+    const loop = this.#hasLoopingItems()
+    const centerCycle = loop ? this.#centerCycle() : 0
+    const appendSpacer = (): void => {
+      const spacer = this.#document.createElement('div')
+      spacer.className = 'sdp-wheel__spacer'
+      spacer.setAttribute('aria-hidden', 'true')
+      fragment.append(spacer)
+    }
+    if (!loop) appendSpacer()
+    const cycles = 2 * centerCycle + 1
     for (let cycle = 0; cycle < cycles; cycle += 1) {
       this.#items.forEach((item, sourceIndex) => {
         const option = this.#document.createElement('div')
@@ -204,7 +234,7 @@ export class WheelColumn {
         option.dataset.cycle = String(cycle)
         option.textContent = item.label
 
-        const semantic = cycles === 1 || cycle === 1
+        const semantic = cycle === centerCycle
         if (semantic) {
           option.setAttribute('role', 'option')
           option.setAttribute('aria-selected', String(item.value === this.#value))
@@ -220,36 +250,29 @@ export class WheelColumn {
       })
     }
 
-    const bottomSpacer = this.#document.createElement('div')
-    bottomSpacer.className = 'sdp-wheel__spacer'
-    bottomSpacer.setAttribute('aria-hidden', 'true')
-    fragment.append(bottomSpacer)
+    if (!loop) appendSpacer()
 
     this.element.replaceChildren(fragment)
     this.#updateActiveDescendant()
   }
 
   #hasLoopingItems(): boolean {
-    return this.#loop && this.#items.length > 1
+    return this.#loop && this.#items.length > 0
   }
 
   #syncLoopClass(): void {
     this.element.classList.toggle('is-looping', this.#hasLoopingItems())
   }
 
-  #cycleCount(): number {
-    return this.#hasLoopingItems() ? 3 : 1
-  }
+  #centerCycle(): number { return Math.ceil(((this.#visibleItems + 1) / 2) / this.#items.length) }
+  #loopOrigin(): number { return this.#centerCycle() * this.#cycleHeight() - this.#spacerHeight() }
 
   #activeSourceIndex(): number {
     return this.#items.findIndex(item => item.value === this.#value)
   }
 
   #centralPositionForSource(sourceIndex: number): number {
-    const index = this.#hasLoopingItems()
-      ? this.#items.length + sourceIndex
-      : sourceIndex
-    return index * this.#itemHeight
+    return sourceIndex * this.#itemHeight
   }
 
   #cycleHeight(): number {
@@ -260,14 +283,13 @@ export class WheelColumn {
     if (!Number.isFinite(position)) return this.element.scrollTop
     if (!this.#hasLoopingItems()) return position
     const cycleHeight = this.#cycleHeight()
-    const offset = positiveModulo(position - cycleHeight, cycleHeight)
-    return cycleHeight + offset
+    return this.#loopOrigin() + positiveModulo(position, cycleHeight)
   }
 
   #physicalToVirtual(physical: number, reference: number): number {
     if (!this.#hasLoopingItems()) return physical
-    const normalized = this.#normalizePhysicalPosition(physical)
     const cycleHeight = this.#cycleHeight()
+    const normalized = positiveModulo(physical - this.#loopOrigin(), cycleHeight)
     const cycle = Math.round((reference - normalized) / cycleHeight)
     return normalized + cycle * cycleHeight
   }
@@ -664,7 +686,7 @@ export class WheelColumn {
       this.element.removeAttribute('aria-activedescendant')
       return
     }
-    const cycle = this.#hasLoopingItems() ? 1 : 0
+    const cycle = this.#hasLoopingItems() ? this.#centerCycle() : 0
     this.element.setAttribute('aria-activedescendant', `${this.#baseId}-option-${cycle}-${sourceIndex}`)
   }
 
@@ -760,9 +782,9 @@ function normalizeItemHeight(value: number | undefined): number {
     : 40
 }
 
-function normalizeVisibleItems(value: number | undefined): number {
-  const raw = Math.trunc(value ?? 5)
-  const finite = Number.isFinite(raw) ? raw : 5
+export function normalizeVisibleItems(value: number | undefined): number {
+  const raw = Math.trunc(value ?? 3)
+  const finite = Number.isFinite(raw) ? raw : 3
   const count = Math.min(15, Math.max(3, finite))
   return count % 2 === 0 ? Math.min(15, count + 1) : count
 }
