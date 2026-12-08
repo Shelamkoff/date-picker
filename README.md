@@ -302,3 +302,5 @@ Open http://127.0.0.1:4173/. CSS is served directly from `src/style.css` and `de
 ## License
 
 MIT
+
+The headless wheel controller follows the host's default timezone. If that zone changes while a controller is alive, the next state access or mutation recomputes normalized bounds, values, drafts and columns using the new local fields. Date-only values are re-normalized to the start of their new local civil day; this environment-driven refresh does not emit a user-change event.

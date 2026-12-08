@@ -132,6 +132,7 @@ function nearestCandidate(candidates: readonly Date[], reference: number): Date 
 }
 
 export class DatePickerController {
+  #timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
   #options: ResolvedDatePickerOptions
   #boundsValue: DateBounds
   #value: Date | null
@@ -170,6 +171,7 @@ export class DatePickerController {
   }
 
   get value(): Date | null {
+    this.#syncTimeZone()
     return cloneNullable(this.#value)
   }
 
@@ -182,10 +184,12 @@ export class DatePickerController {
   }
 
   get isOutOfRange(): boolean {
+    this.#syncTimeZone()
     return this.#isOutOfRange()
   }
 
   get snapshot(): DatePickerSnapshot {
+    this.#syncTimeZone()
     if (this.#snapshotCache?.revision === this.#revision) {
       return cloneSnapshot(this.#snapshotCache.snapshot)
     }
@@ -212,6 +216,7 @@ export class DatePickerController {
   }
 
   setValue(value: Date | null): void {
+    this.#syncTimeZone()
     if (value != null && !isValidDate(value)) {
       throw new RangeError('value must be null or a valid Date')
     }
@@ -231,6 +236,7 @@ export class DatePickerController {
   }
 
   configure(options: DatePickerOptions, state?: { readonly value: Date | null }): void {
+    this.#syncTimeZone()
     const configuration = resolveConfiguration(this.#options, options)
     const hasValue = state !== undefined
     const requestedValue = hasValue ? state.value : this.#value
@@ -255,6 +261,7 @@ export class DatePickerController {
   }
 
   open(seed?: Date): void {
+    this.#syncTimeZone()
     const source = this.#value ?? seed ?? this.#readNow()
     this.#draft = this.#normalizeSelectableSeed(source, this.#options, this.#boundsValue)
     this.#open = true
@@ -270,6 +277,7 @@ export class DatePickerController {
   }
 
   resetDraft(seed?: Date): void {
+    this.#syncTimeZone()
     const source = this.#value ?? seed ?? this.#readNow()
     this.#draft = this.#normalizeSelectableSeed(source, this.#options, this.#boundsValue)
     this.#touch()
@@ -277,6 +285,7 @@ export class DatePickerController {
   }
 
   clear(): void {
+    this.#syncTimeZone()
     if (this.#value === null) return
     this.#value = null
     this.#touch()
@@ -284,10 +293,12 @@ export class DatePickerController {
   }
 
   selectNow(): Date {
+    this.#syncTimeZone()
     return this.#commit(this.#readNow(), 'now')
   }
 
   select(part: DatePart, value: number): boolean {
+    this.#syncTimeZone()
     const parts = dateToParts(this.#draft)
     if (!this.#partAllowed(part, value, parts)) return false
 
@@ -333,6 +344,22 @@ export class DatePickerController {
       this.#pendingEvents = []
       this.#emitting = false
     }
+  }
+
+  #syncTimeZone(): void {
+    // Intl captures the current default zone. Comparing only the current UTC
+    // offset misses zones that agree today but have different historical rules.
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (zone === this.#timeZone) return
+    const bounds = normalizeBounds(this.#options.minDate, this.#options.maxDate, this.#options.enableTime)
+    const value = this.#value === null ? null : this.#normalizeSelectableSeed(this.#value, this.#options, bounds)
+    const draft = this.#normalizeSelectableSeed(this.#draft, this.#options, bounds)
+    this.#boundsValue = bounds
+    this.#value = value
+    this.#draft = draft
+    this.#timeZone = zone
+    this.#yearsCache = this.#monthsCache = this.#daysCache = this.#hoursCache = this.#minutesCache = null
+    this.#touch()
   }
 
   #touch(): void {
