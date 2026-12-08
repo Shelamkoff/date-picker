@@ -92,7 +92,9 @@ export class WheelColumn {
         const height = element.clientHeight
         if (height === this.#layoutHeight) return
         this.#layoutHeight = height
-        if (height > 0) this.recenter()
+        // A resize notification can arrive after opening and after the
+        // first wheel input. Never reset a pending selection or animation.
+        if (height > 0 && !this.#motion.isMoving && this.#settleTimer === undefined && this.#inputTimer === undefined) this.recenter()
       })
       this.#resizeObserver.observe(element)
     }
@@ -184,6 +186,7 @@ export class WheelColumn {
     if (this.#destroyed || !this.#interactive) return
     const sourceIndex = this.#activeSourceIndex()
     if (sourceIndex < 0) return
+    this.#layoutHeight = this.element.clientHeight
     this.#clearSettleTimer()
     this.#motion.reset(this.#centralPositionForSource(sourceIndex))
   }
