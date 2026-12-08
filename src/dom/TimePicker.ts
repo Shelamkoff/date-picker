@@ -10,7 +10,13 @@ export interface TimePickerOptions extends Omit<DatePickerWidgetOptions,
   readonly onChange?: ((value: string | null, reason: DatePickerChangeReason) => void) | null
 }
 
+function validateCallbacks(options: TimePickerOptions): void {
+  if (options.formatValue != null && typeof options.formatValue !== 'function') throw new TypeError('formatValue must be a function or null')
+  if (options.onChange != null && typeof options.onChange !== 'function') throw new TypeError('onChange must be a function or null')
+}
+
 function widgetOptions(options: TimePickerOptions): DatePickerWidgetOptions & InternalWheelEvents {
+  validateCallbacks(options)
   const { value: _value, minTime: _minTime, maxTime: _maxTime, formatValue, onChange, ...view } = options
   return {
     placeholder: 'Select time', pickerLabel: 'Time picker', clearLabel: 'Clear time', ...view,
@@ -35,6 +41,7 @@ export class TimePicker {
   setValue(value: string | null): void { this.#widget.setValue(value === null ? null : timeToDate(value)) }
 
   update(options: Partial<TimePickerOptions>): void {
+    validateCallbacks(options)
     // DatePicker owns the effective settings and its mutation revision.
     // Forward only the requested patch; storing a second configuration would
     // let caller mutations or a superseded reentrant update restore old bounds.

@@ -852,11 +852,13 @@ function resolveViewOptions(
 
   const locale = resolveLocale(patch.locale ?? previous?.locale ?? 'en-US')
   const monthDisplay = resolveMonthDisplay(patch.monthDisplay ?? previous?.monthDisplay ?? 'short')
+  const precision = patch.precision ?? previous?.precision ?? 'day'
+  if (precision !== 'day' && precision !== 'month' && precision !== 'year') throw new RangeError('Unknown date picker precision')
 
   return {
     inline: patch.inline ?? previous?.inline ?? false,
     timeOnly: patch.timeOnly ?? previous?.timeOnly ?? false,
-    precision: patch.precision ?? previous?.precision ?? 'day',
+    precision,
     visibleRows: normalizeVisibleItems(patch.visibleRows ?? previous?.visibleRows),
     locale,
     monthDisplay,

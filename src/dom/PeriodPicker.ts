@@ -416,5 +416,6 @@ export class PeriodWheelPicker {
 }
 
 export function createPeriodPicker(host: HTMLElement, options: PeriodPickerConfiguration = {}): PeriodPicker | PeriodWheelPicker {
+  if (options.view !== undefined && options.view !== 'calendar' && options.view !== 'wheel') throw new RangeError('Unknown period view')
   return options.view === 'wheel' ? new PeriodWheelPicker(host, options) : new PeriodPicker(host, options)
 }

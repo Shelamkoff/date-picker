@@ -315,6 +315,9 @@ export function createDatePickerInput(host: HTMLElement, config: CalendarInputOp
 export function createDatePickerInput(host: HTMLElement, config: TimeInputOptions | PeriodInputOptions): DatePickerInput<string | null>
 export function createDatePickerInput(host: HTMLElement, config?: WheelInputOptions): DatePickerInput<Date | null>
 export function createDatePickerInput(host: HTMLElement, config: WheelInputOptions | CalendarInputOptions | TimeInputOptions | PeriodInputOptions = {}): DatePickerInput<Date | null> | DatePickerInput<CalendarSelectionValue> | DatePickerInput<string | null> {
+  const view = config.view
+  if (view !== undefined && view !== 'wheel' && view !== 'calendar' && view !== 'time' && view !== 'period') throw new RangeError('Unknown editable picker view')
+  if (config.onChange != null && typeof config.onChange !== 'function') throw new TypeError('onChange must be a function')
   const format = resolveDateFormat(config.format ?? 'locale', config.options?.locale)
   if (config.view === 'calendar') {
     const options = resolveDateTextBounds(config.options ?? {})

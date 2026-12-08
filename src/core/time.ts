@@ -21,6 +21,7 @@ export function formatTimeValue(value: Date): string {
 
 export function timePickerDateOptions(options: TimePickerConstraints) {
   const now = options.now
+  if (now != null && typeof now !== 'function') throw new TypeError('now must be a function or null')
   return {
     enableTime: true,
     pastYears: 0,
