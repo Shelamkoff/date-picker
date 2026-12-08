@@ -49,3 +49,29 @@ test('period wheel emits onSelect and excludes years outside its text domain',as
   assert.deepEqual(result,{value:'9999',events:[['9999','select'],['9999','selected']],max:9999})
  }finally{await page.close()}
 })
+
+test('time and period DOM events use public values rather than internal Date objects', async () => {
+ const page=await browser.newPage({timezoneId:'UTC'})
+ try{
+  await page.goto(url)
+  const result=await page.evaluate(async()=>{
+    const {TimePicker,createPeriodPicker,CalendarDatePicker}=await import('./dist/index.js')
+    const host=document.createElement('div');document.body.append(host)
+    const events=[];host.addEventListener('date-picker-change',event=>events.push(event.detail))
+    const time=new TimePicker(host,{inline:true,value:'09:30'})
+    host.querySelector('[aria-label="Minutes"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))
+    time.destroy()
+    const period=createPeriodPicker(host,{view:'calendar',precision:'month',value:'2026-07'})
+    host.querySelector('button[value="2026-08"]').click()
+    period.destroy()
+    const wheel=createPeriodPicker(host,{view:'wheel',precision:'year',value:'2026'})
+    host.querySelector('[aria-label="Year"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))
+    wheel.destroy()
+    const calendar=new CalendarDatePicker(host,{inline:true,monthYearNavigation:true,value:new Date(2026,6,14)})
+    host.querySelector('.sdp-calendar__caption').click()
+    host.querySelector('button[value="2026-08"]').click()
+    calendar.destroy();host.remove();return events
+  })
+  assert.deepEqual(result,[{value:'09:31',reason:'select'},{value:'2026-08',reason:'select'},{value:'2027',reason:'select'}])
+ }finally{await page.close()}
+})

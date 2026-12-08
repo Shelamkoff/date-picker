@@ -13,6 +13,7 @@ import {
 } from '../core/index.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 import { normalizeVisibleItems, WheelColumn, type WheelItem } from './WheelColumn.js'
+import { dispatchPickerChange, wheelChangeDetail, type InternalWheelEvents, type WheelChangeDetailMapper } from './change-event.js'
 
 export interface DatePickerWidgetOptions extends DatePickerOptions {
   readonly value?: Date | null
@@ -115,6 +116,7 @@ export class DatePicker {
   readonly host: HTMLElement
   readonly element: HTMLDivElement
 
+  readonly #eventMapper: WheelChangeDetailMapper | undefined
   #controller: DatePickerController
   #view: ViewOptions
   #document: Document
@@ -150,6 +152,7 @@ export class DatePicker {
 
     this.host = host
     this.#document = ownerDocument
+    this.#eventMapper = (options as DatePickerWidgetOptions & InternalWheelEvents)[wheelChangeDetail]
     this.#view = resolveViewOptions(null, options)
     this.#controller = new DatePickerController(this.#view.timeOnly ? { ...options, enableTime: true } : options, options.value ?? null)
     if (this.#view.inline) this.#controller.open()
@@ -491,14 +494,9 @@ export class DatePicker {
 
   #publishChange(value: Date | null, reason: DatePickerChangeReason): void {
     const cloned = value ? cloneDate(value) : null
+    const detail = this.#eventMapper ? this.#eventMapper(cloned, reason) : { value: cloned, reason }
     this.#view.onChange?.(cloned ? cloneDate(cloned) : null, reason)
-    const EventConstructor = this.#document.defaultView?.CustomEvent ?? globalThis.CustomEvent
-    if (!EventConstructor) return
-    this.host.dispatchEvent(new EventConstructor('date-picker-change', {
-      bubbles: true,
-      composed: true,
-      detail: { value: cloned, reason },
-    }))
+    if (detail) dispatchPickerChange(this.host, detail)
   }
 
   #mutateAndRender<T>(mutate: () => T): { readonly result: T; readonly rendered: boolean } {

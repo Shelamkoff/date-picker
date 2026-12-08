@@ -2,6 +2,7 @@ import { createMonthFormatter, createNumberFormatter } from '../core/format.js'
 import { parsePeriodValue, type PeriodPrecision } from '../core/period.js'
 import { DatePicker, type DatePickerWidgetOptions } from './DatePicker.js'
 import { monthInterval, yearInterval } from '../core/calendar.js'
+import { dispatchPickerChange, suppressPeriodEvent, wheelChangeDetail, type InternalPeriodEvents, type InternalWheelEvents } from './change-event.js'
 
 export interface PeriodPickerOptions {
   readonly value?: string | null
@@ -67,6 +68,8 @@ function updatedValue(current: string | null, patch: Partial<PeriodPickerOptions
 export class PeriodPicker {
   readonly element: HTMLDivElement
   readonly #document: Document
+  readonly #host: HTMLElement
+  readonly #emitDomChange: boolean
   readonly #events: AbortController
   readonly #grid: HTMLDivElement
   readonly #title: HTMLSpanElement
@@ -81,6 +84,8 @@ export class PeriodPicker {
   #destroyed = false
 
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
+    this.#host = host
+    this.#emitDomChange = !(options as PeriodPickerOptions & InternalPeriodEvents)[suppressPeriodEvent]
     this.#document = host.ownerDocument
     this.#events = new (this.#document.defaultView?.AbortController ?? AbortController)()
     this.#options = resolve(options)
@@ -204,6 +209,7 @@ export class PeriodPicker {
     if (value !== this.#value) {
       this.setValue(value)
       onChange?.(value, reason)
+      if (this.#emitDomChange) dispatchPickerChange(this.#host, { value, reason })
     }
     if (!this.#destroyed && value !== null && reason === 'select') onSelect?.(value)
   }
@@ -351,10 +357,14 @@ export class PeriodWheelPicker {
     this.#widget = new DatePicker(host, this.#configuration(this.#options, this.#value))
   }
 
-  #configuration(options: ResolvedPeriodOptions, value: string | null): DatePickerWidgetOptions {
+  #configuration(options: ResolvedPeriodOptions, value: string | null): DatePickerWidgetOptions & InternalWheelEvents {
     return {
       ...wheelOptions(options),
       value: value === null ? null : dateForPeriod(value, options.precision),
+      [wheelChangeDetail]: selected => {
+        const next = selected ? periodFromDate(selected, options.precision) : null
+        return this.#value === next ? null : { value: next, reason: next ? 'select' : 'clear' }
+      },
       onChange: selected => {
         if (this.#destroyed) return
         const next = selected ? periodFromDate(selected, options.precision) : null

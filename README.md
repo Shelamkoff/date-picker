@@ -285,7 +285,7 @@ const month = createPeriodPicker(monthHost, {
 })
 ```
 
-`createPeriodPicker` accepts `view: 'calendar' | 'wheel'`. Choose `precision: 'month'` for `YYYY-MM` or `precision: 'year'` for `YYYY`. In the month grid, the year caption opens the year grid. The `min` and `max` options use the same format as the value. Both views support years 0001–9999, reject unavailable explicit values, clear an existing value that becomes unavailable on a constraints-only update, and support switching precision via `update()`. Programmatic updates are silent; a user selection publishes a period string through `onChange` and `onSelect`. Wheel views in `DatePicker`, `TimePicker` and `createPeriodPicker` accept `visibleRows` (odd counts from 3 to 15, default 3) and `loop`.
+`createPeriodPicker` accepts `view: 'calendar' | 'wheel'`. Choose `precision: 'month'` for `YYYY-MM` or `precision: 'year'` for `YYYY`. In the month grid, the year caption opens the year grid. The `min` and `max` options use the same format as the value. Both views support years 0001–9999, reject unavailable explicit values, clear an existing value that becomes unavailable on a constraints-only update, and support switching precision via `update()`. Programmatic updates are silent; a user selection publishes a period string through `onChange` and `onSelect`. Time and period widgets dispatch one bubbling `date-picker-change` event with the same string (or null) and change reason as their public callback. Month/year navigation inside a calendar is not a date selection event. Wheel views in `DatePicker`, `TimePicker` and `createPeriodPicker` accept `visibleRows` (odd counts from 3 to 15, default 3) and `loop`.
 
 ## Run the demo locally
 

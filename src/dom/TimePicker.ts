@@ -1,6 +1,7 @@
 import type { DatePickerChangeReason } from '../core/types.js'
 import { formatTimeValue, timePickerDateOptions, timeToDate, type TimePickerConstraints } from '../core/time.js'
 import { DatePicker, type DatePickerWidgetOptions } from './DatePicker.js'
+import { wheelChangeDetail, type InternalWheelEvents } from './change-event.js'
 
 export interface TimePickerOptions extends Omit<DatePickerWidgetOptions,
   'value' | 'enableTime' | 'timeOnly' | 'minDate' | 'maxDate' | 'pastYears' | 'futureYears' | 'formatValue' | 'onChange'>, TimePickerConstraints {
@@ -9,11 +10,12 @@ export interface TimePickerOptions extends Omit<DatePickerWidgetOptions,
   readonly onChange?: ((value: string | null, reason: DatePickerChangeReason) => void) | null
 }
 
-function widgetOptions(options: TimePickerOptions): DatePickerWidgetOptions {
+function widgetOptions(options: TimePickerOptions): DatePickerWidgetOptions & InternalWheelEvents {
   const { value: _value, minTime: _minTime, maxTime: _maxTime, formatValue, onChange, ...view } = options
   return {
     placeholder: 'Select time', pickerLabel: 'Time picker', clearLabel: 'Clear time', ...view,
     ...timePickerDateOptions(options), timeOnly: true,
+    [wheelChangeDetail]: (value, reason) => ({ value: value ? formatTimeValue(value) : null, reason }),
     formatValue: value => formatValue?.(formatTimeValue(value)) ?? formatTimeValue(value),
     onChange: (value, reason) => onChange?.(value ? formatTimeValue(value) : null, reason),
   }

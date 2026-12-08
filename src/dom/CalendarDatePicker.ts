@@ -16,6 +16,7 @@ import { cloneDate, dayInterval, isValidDate } from '../core/calendar.js'
 import { createMonthFormatter, createNumberFormatter, formatDatePickerValue } from '../core/format.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 import { PeriodPicker, type PeriodPickerOptions } from './PeriodPicker.js'
+import { suppressPeriodEvent, type InternalPeriodEvents } from './change-event.js'
 
 export interface CalendarDatePickerOptions extends CalendarSelectionOptions {
   readonly value?: CalendarSelectionValue
@@ -553,8 +554,9 @@ export class CalendarDatePicker {
   #openPeriod = (): void => {
     if (this.#destroyed || this.#view.disabled || this.#period || this.#caption.hidden) return
     const { year, month } = this.#model
-    const picker = new PeriodPicker(this.#periodHost, {
+    const settings: PeriodPickerOptions & InternalPeriodEvents = {
       ...this.#periodOptions(year, month),
+      [suppressPeriodEvent]: true,
       onSelect: value => {
         const selectedYear = Number(value.slice(0, 4))
         const selectedMonth = Number(value.slice(5))
@@ -562,7 +564,8 @@ export class CalendarDatePicker {
         this.navigate((selectedYear - this.#model.year) * 12 + selectedMonth - this.#model.month)
         if (!this.#destroyed) this.#calendarFocusTarget().focus()
       },
-    })
+    }
+    const picker = new PeriodPicker(this.#periodHost, settings)
     this.#period = { picker, year, month, view: this.#view, constraints: this.#selectionOptions }
     this.#back.textContent = this.#view.backToCalendarLabel
     this.#setPeriodVisibility(true)
