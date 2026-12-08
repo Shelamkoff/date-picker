@@ -199,6 +199,7 @@ export class CalendarSelectionController {
   #hoverDay: number | null = null
   #listeners = new Set<CalendarSelectionListener>()
   #evaluating = false
+  #validatedCivilRange: { zone: string; first: number; last: number } | null = null
 
   constructor(options: CalendarSelectionOptions = {}, value?: CalendarSelectionValue) {
     this.mode = options.mode ?? 'single'
@@ -311,14 +312,33 @@ export class CalendarSelectionController {
     // an opaque disabledDate predicate may exclude any day in the interval.
     // Without a predicate, avoid constructing and normalizing each selection.
     // Consumers can explicitly bound this linear work through maxRangeDays.
-    for (let n = first + 1; n < last; n += 1) {
-      if (this.#options.disabledDate) {
+    if (this.#options.disabledDate) {
+      // Predicates may be dynamic; never reuse their results across actions.
+      for (let n = first + 1; n < last; n += 1) {
         const date = localDay(n)
         if (!date || this.#isDisabled(date)) return false
       }
-      else {
-        const { year, month, day } = civilDayParts(n)
-        if (!civilDayExists(year, month, day)) return false
+      return true
+    }
+    // A long range preview is often extended a day at a time. Cache only
+    // existence of civil days in one contiguous interval, not user predicates
+    // or selection constraints. Recheck endpoints and the host zone every time.
+    const zone = length > 32 ? new Intl.DateTimeFormat().resolvedOptions().timeZone : undefined
+    const cached = zone && this.#validatedCivilRange?.zone === zone ? this.#validatedCivilRange : null
+    for (let n = first + 1; n < last; n += 1) {
+      if (cached && n >= cached.first && n <= cached.last) {
+        n = cached.last
+        continue
+      }
+      const { year, month, day } = civilDayParts(n)
+      if (!civilDayExists(year, month, day)) return false
+    }
+    if (zone) {
+      const overlaps = cached && first <= cached.last + 1 && last >= cached.first - 1
+      this.#validatedCivilRange = {
+        zone,
+        first: overlaps ? Math.min(first, cached.first) : first,
+        last: overlaps ? Math.max(last, cached.last) : last,
       }
     }
     return true
