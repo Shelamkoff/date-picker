@@ -1,3 +1,4 @@
+import type { DateBounds } from './types.js'
 import type { CalendarSelectionMode, CalendarSelectionValue } from './calendar-selection.js'
 import { dayInterval, exactLocalDateTimes, isValidDate, cloneDate, yearInterval } from './calendar.js'
 
@@ -27,7 +28,7 @@ export function dateTextPlaceholder(format: Exclude<DateFieldFormat, 'locale'>, 
   return time ? `${date}${format === 'iso' ? 'T' : ' '}HH:mm` : date
 }
 
-export function parseDateText(text: string, format: Exclude<DateFieldFormat, 'locale'>, time = false, previous?: Date | null): Date | undefined {
+export function parseDateText(text: string, format: Exclude<DateFieldFormat, 'locale'>, time = false, previous?: Date | null, timeBounds?: DateBounds): Date | undefined {
   const value = text.trim()
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2}))?$/.exec(value)
   const local = /^(\d{1,2})[./](\d{1,2})[./](\d{4})(?:[T ](\d{1,2}):(\d{2}))?$/.exec(value)
@@ -41,7 +42,10 @@ export function parseDateText(text: string, format: Exclude<DateFieldFormat, 'lo
   const minute = Number(parts[5] ?? (time ? previous?.getMinutes() : undefined) ?? 0)
   if (!time) return dayInterval(year, month, day, false)?.[0]
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return undefined
-  const candidates = exactLocalDateTimes(year, month, day, hour, minute)
+  // Resolve the allowed occurrences before preferring the previous offset.
+  // Clamping an excluded occurrence would change an otherwise valid wall time.
+  const candidates = exactLocalDateTimes(year, month, day, hour, minute).filter(date =>
+    (!timeBounds?.min || date >= timeBounds.min) && (!timeBounds?.max || date <= timeBounds.max))
   if (isValidDate(previous)) {
     if (previous.getFullYear() === year && previous.getMonth() + 1 === month && previous.getDate() === day) {
       const expected = previous.getTime() + ((hour - previous.getHours()) * 60 + minute - previous.getMinutes()) * 60_000

@@ -1,5 +1,5 @@
 import type { CalendarSelectionValue } from '../core/calendar-selection.js'
-import { isValidDate } from '../core/calendar.js'
+import { isValidDate, normalizeBounds } from '../core/calendar.js'
 import { DatePickerController } from '../core/controller.js'
 import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText, parseSelectionText, resolveDateFormat, resolveDateTextBounds, type DateFieldFormat } from '../core/dateText.js'
 import { parsePeriodValue } from '../core/period.js'
@@ -299,7 +299,8 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
     format: value => value ? formatDateText(value, format, options.enableTime) : '',
     parse: (text, previous) => {
       if (!text) return null
-      const parsed = parseDateText(text, format, options.enableTime, previous)
+      const parsed = parseDateText(text, format, options.enableTime, previous,
+        options.enableTime ? normalizeBounds(options.minDate, options.maxDate, true) : undefined)
       if (!parsed) return undefined
       const normalized = new DatePickerController(options, parsed).value
       return normalized && formatDateText(normalized, format, options.enableTime) === formatDateText(parsed, format, options.enableTime) ? normalized : undefined

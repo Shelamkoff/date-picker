@@ -43,3 +43,21 @@ test('text date panel never exposes years the input cannot format',async()=>{
   assert.deepEqual(result,{before:'9999-12-31',after:'9999-12-31',max:9999})
  }finally{await page.close()}
 })
+
+test('editable wheel accepts a repeated wall minute when only the later occurrence fits',async()=>{
+ const page=await browser.newPage({timezoneId:'America/New_York'})
+ try {
+  await page.goto(url)
+  const result=await page.evaluate(async()=>{
+    const {createDatePickerInput}=await import('./dist/index.js')
+    const host=document.createElement('div');document.body.append(host)
+    const field=createDatePickerInput(host,{format:'iso',options:{enableTime:true,minDate:new Date('2024-11-03T06:00:00Z'),maxDate:new Date('2024-11-03T06:59:00Z')}})
+    field.input.value='2024-11-03T01:45'
+    field.input.dispatchEvent(new Event('input',{bubbles:true}))
+    field.input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))
+    const result={value:field.value?.toISOString(),text:field.input.value,valid:field.input.validity.valid}
+    field.destroy();host.remove();return result
+  })
+  assert.deepEqual(result,{value:'2024-11-03T06:45:00.000Z',text:'2024-11-03T01:45',valid:true})
+ }finally{await page.close()}
+})

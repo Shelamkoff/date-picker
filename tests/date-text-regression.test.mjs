@@ -49,3 +49,21 @@ test('shared editable date bounds intersect the four-digit text domain', async (
   assert.throws(() => resolveDateTextBounds({ minDate: localDate(10000, 0, 1) }), RangeError)
   assert.throws(() => resolveDateTextBounds({ maxDate: new Date(NaN) }), RangeError)
 })
+
+test('typed repeated local minutes resolve only occurrences inside the time bounds', async () => {
+  const { normalizeBounds } = await import('../dist/core/index.js')
+  const previousZone = process.env.TZ
+  try {
+    process.env.TZ = 'America/New_York'
+    const early = new Date('2024-11-03T05:30:00Z')
+    const lateOnly = normalizeBounds(new Date('2024-11-03T06:00:00Z'), new Date('2024-11-03T06:59:00Z'), true)
+    assert.equal(parseDateText('2024-11-03T01:45','iso',true,null,lateOnly).toISOString(),'2024-11-03T06:45:00.000Z')
+    assert.equal(parseDateText('2024-11-03T01:45','iso',true,early,lateOnly).toISOString(),'2024-11-03T06:45:00.000Z')
+    assert.equal(parseDateText('2024-11-03T02:15','iso',true,null,lateOnly),undefined)
+    const earlyOnly = normalizeBounds(new Date('2024-11-03T05:00:00Z'),new Date('2024-11-03T05:59:00Z'),true)
+    assert.equal(parseDateText('2024-11-03T01:45','iso',true,new Date('2024-11-03T06:30:00Z'),earlyOnly).toISOString(),'2024-11-03T05:45:00.000Z')
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ
+    else process.env.TZ = previousZone
+  }
+})
