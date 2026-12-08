@@ -26,29 +26,7 @@ try {
   execFileSync(npm, ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', resolve(temporary, packed.filename)], {
     cwd: consumer, stdio: 'pipe',
   })
-  await writeFile(resolve(consumer, 'smoke.mjs'), `
-import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
-import { DatePicker, CalendarDatePicker, createDatePickerWidget, TimePicker, PeriodPicker, createPeriodPicker, createDatePickerInput } from '@shelamkoff/date-picker'
-import { createDatePicker, CalendarSelectionController } from '@shelamkoff/date-picker/core'
-assert.equal(typeof globalThis.document, 'undefined')
-assert.equal(typeof DatePicker, 'function')
-assert.equal(typeof CalendarDatePicker, 'function')
-assert.equal(typeof createDatePickerWidget, 'function')
-for (const api of [TimePicker, PeriodPicker, createPeriodPicker, createDatePickerInput]) assert.equal(typeof api, 'function')
-const wheel = createDatePicker({ now: () => new Date(2026, 10, 7) })
-assert.equal(wheel.value, null)
-wheel.open()
-assert.equal(wheel.select('day', 8), true)
-assert.equal(wheel.value.getDate(), 8)
-const calendar = new CalendarSelectionController({ mode: 'range' })
-calendar.select(new Date(2026, 10, 7))
-calendar.select(new Date(2026, 10, 10))
-assert.equal(calendar.value.end.getDate(), 10)
-const require = createRequire(import.meta.url)
-assert.match(readFileSync(require.resolve('@shelamkoff/date-picker/style.css'), 'utf8'), /sdp-datepicker/)
-`)
+  await copyFile(resolve(root, 'tests/fixtures/consumer-smoke.mjs'), resolve(consumer, 'smoke.mjs'))
   execFileSync(process.execPath, ['smoke.mjs'], { cwd: consumer, stdio: 'inherit' })
 
   await writeFile(resolve(consumer, 'core.mts'), `
