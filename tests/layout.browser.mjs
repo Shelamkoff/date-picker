@@ -204,7 +204,7 @@ try {
       try {
         const box = picker.element.getBoundingClientRect()
         const selector = inline
-          ? '.sdp-calendar__header > *, .sdp-calendar__footer > button:not([hidden])'
+          ? '.sdp-calendar__header > :not(.sdp-calendar__title--sr-only), .sdp-calendar__footer > button:not([hidden])'
           : '.sdp-datepicker__control'
         const clipped = [...picker.element.querySelectorAll(selector)]
           .filter(node => node.getClientRects().length > 0)
@@ -232,7 +232,7 @@ try {
   const enlarged = await page.evaluate(() => {
     const picker = document.querySelector('#cal-live .sdp-datepicker__calendar-popover')
     const header = picker.querySelector('.sdp-calendar__header')
-    const title = header.querySelector('.sdp-calendar__title')
+    const title = header.querySelector('.sdp-calendar__caption:not([hidden])') ?? header.querySelector('.sdp-calendar__title:not(.sdp-calendar__title--sr-only)')
     const grid = picker.querySelector('.sdp-calendar__grid')
     const box = picker.getBoundingClientRect()
     const dayWidths = [...grid.querySelectorAll('.sdp-calendar__day')]
@@ -241,7 +241,7 @@ try {
     grid.scrollLeft = 10000
     const scrollWorks = !hasScrollableWeeks || grid.scrollLeft !== 0
     grid.scrollLeft = 0
-    const controls = [...picker.querySelectorAll('.sdp-calendar__header > *, .sdp-calendar__footer > button:not([hidden])')]
+    const controls = [...picker.querySelectorAll('.sdp-calendar__header > :not(.sdp-calendar__title--sr-only), .sdp-calendar__footer > button:not([hidden])')]
       .filter(control => control.getClientRects().length > 0)
       .map(control => {
         const rect = control.getBoundingClientRect()

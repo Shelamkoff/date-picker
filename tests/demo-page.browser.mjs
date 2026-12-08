@@ -18,10 +18,21 @@ test('Palm UI demo assets, themes and every selection family work in the assembl
     const themed = await page.evaluate(() => {
       const style = getComputedStyle(document.documentElement)
       const button = getComputedStyle(document.querySelector('.hero-actions .palm-ui-button--primary'))
-      return { canvas: style.getPropertyValue('--palm-color-bg-canvas').trim(), foreground: style.getPropertyValue('--palm-button-primary-foreground').trim(), button: button.display }
+      return { canvas: style.getPropertyValue('--palm-color-bg-canvas').trim(), foreground: style.getPropertyValue('--palm-button-primary-foreground').trim(), button: button.display, background: button.backgroundColor, foregroundColor: button.color, expected: style.getPropertyValue('--palm-button-primary-background').trim() }
     })
     assert.ok(themed.canvas && themed.foreground, 'Palm UI design tokens were not loaded')
-    assert.equal(themed.button, 'inline-flex', 'Palm UI button styles were not loaded')
+    // Flex items are blockified by CSS layout; inline-flex computes to flex
+    // inside .hero-actions. Verify both the actual layout and its token color.
+    assert.ok(['inline-flex', 'flex'].includes(themed.button), 'Palm UI button styles were not loaded')
+    assert.ok(themed.expected && themed.background !== 'rgba(0, 0, 0, 0)')
+    assert.equal(await page.evaluate(() => {
+      const probe = document.createElement('span')
+      probe.style.backgroundColor = 'var(--palm-button-primary-background)'
+      document.body.append(probe)
+      const expected = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return getComputedStyle(document.querySelector('.hero-actions .palm-ui-button--primary')).backgroundColor === expected
+    }), true, 'Primary button must use the Palm UI theme token')
     for (const selector of ['#hero-picker .sdp-calendar__grid', '#calendar-single .sdp-datepicker', '#calendar-range .sdp-datepicker', '#calendar-multiple .sdp-datepicker', '#playground-picker .sdp-datepicker', '#time-demo .sdp-wheel', '#month-demo .sdp-period', '#year-demo .sdp-wheel', '#extended-calendar .sdp-calendar__grid', '#date-input-demo input', '#time-input-demo input', '#range-input-demo input', '#period-input-demo input']) {
       assert.ok(await page.locator(selector).count(), 'Missing demo: ' + selector)
     }
