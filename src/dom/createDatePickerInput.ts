@@ -1,4 +1,6 @@
 import type { CalendarSelectionValue } from '../core/calendar-selection.js'
+import { isValidDate, cloneDate, yearInterval } from '../core/calendar.js'
+import { DatePickerController } from '../core/controller.js'
 import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText, parseSelectionText, resolveDateFormat, type DateFieldFormat } from '../core/dateText.js'
 import { parsePeriodValue } from '../core/period.js'
 import { normalizeTimeValue } from '../core/time.js'
@@ -8,9 +10,12 @@ import { createPeriodPicker, type PeriodPickerConfiguration } from './PeriodPick
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 import { TimePicker, type TimePickerOptions } from './TimePicker.js'
 
-type InputReason = 'input' | 'select' | 'clear' | 'today' | 'now'
+type InputReason = 'input' | 'select' | 'clear' | 'today' | 'now' | 'reset'
 type InputSettings<Value, Options> = {
   readonly label?: string
+  readonly name?: string
+  readonly form?: string
+  readonly invalidMessage?: string
   readonly format?: DateFieldFormat
   readonly value?: Value
   readonly options?: Omit<Options, 'value' | 'onChange'>
@@ -40,8 +45,31 @@ interface Widget<Value> {
 
 const documentIds = new WeakMap<Document, number>()
 
+function key(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (isValidDate(value)) return 'date:' + value.getTime()
+  if (Array.isArray(value)) return 'multiple:' + value.map(key).join(',')
+  if (typeof value === 'object' && 'start' in value && 'end' in value) return 'range:' + key(value.start) + '/' + key(value.end)
+  return 'text:' + String(value)
+}
+
+// Text dates deliberately use four-digit Gregorian years. Constrain the
+// panel as well, so every selectable value can be represented in the input.
+function textDateBounds<T extends { readonly minDate?: Date | null; readonly maxDate?: Date | null }>(options: T, enableTime = false): T & { minDate: Date; maxDate: Date } {
+  const lower = yearInterval(0, enableTime)?.[0]
+  const upper = yearInterval(9999, enableTime)?.[1]
+  if (!lower || !upper) throw new RangeError('Text date domain is not representable')
+  if (options.minDate != null && !isValidDate(options.minDate)) throw new RangeError('Invalid minDate')
+  if (options.maxDate != null && !isValidDate(options.maxDate)) throw new RangeError('Invalid maxDate')
+  const minDate = options.minDate && options.minDate > lower ? cloneDate(options.minDate) : lower
+  const maxDate = options.maxDate && options.maxDate < upper ? cloneDate(options.maxDate) : upper
+  if (minDate > maxDate) throw new RangeError('Date bounds are outside the text date domain')
+  return { ...options, minDate, maxDate }
+}
+
 function mountInput<Value>(host: HTMLElement, options: {
   label: string; placeholder: string; minWidth: number;
+  name?: string | undefined; form?: string | undefined; invalidMessage?: string | undefined;
   disabled?: boolean | undefined; readOnly?: boolean | undefined; inline?: boolean | undefined;
   create: (host: HTMLElement, change: (value: Value, reason: InputReason) => void) => Widget<Value>;
   format: (value: Value) => string;
@@ -63,6 +91,8 @@ function mountInput<Value>(host: HTMLElement, options: {
   input.className = 'sdp-date-input__field'
   input.autocomplete = 'off'
   input.placeholder = options.placeholder
+  if (options.name !== undefined) input.name = options.name
+  if (options.form !== undefined) input.setAttribute('form', options.form)
   input.disabled = Boolean(options.disabled)
   input.readOnly = Boolean(options.readOnly)
   const popup = document.createElement('div')
@@ -85,21 +115,44 @@ function mountInput<Value>(host: HTMLElement, options: {
 
   let open = Boolean(options.inline)
   let dirty = false
+  let destroyed = false
+  let committing = false
+  let revision = 0
+  let committedKey = ''
+  let resetTask: ReturnType<typeof setTimeout> | undefined
+  function invalid(value: boolean) {
+    input.setCustomValidity(value ? options.invalidMessage ?? 'Enter an available value.' : '')
+    if (value) input.setAttribute('aria-invalid', 'true')
+    else input.removeAttribute('aria-invalid')
+  }
   function sync(value: Value) {
     input.value = options.format(value)
-    input.removeAttribute('aria-invalid')
+    committedKey = key(value)
+    invalid(false)
     dirty = false
   }
   const widget = options.create(popup, (value, reason) => {
+    if (destroyed) return
+    const before = committedKey
     sync(value)
-    if (options.closeAfter?.(value, reason)) { close(); input.focus({ preventScroll: true }) }
-    options.onChange?.(value, reason)
+    const token = ++revision
+    if (before !== committedKey) options.onChange?.(value, reason)
+    if (!destroyed && revision === token && options.closeAfter?.(value, reason)) { close(); input.focus({ preventScroll: true }) }
   })
-  sync(widget.value)
-  host.append(element)
+  const baseline = widget.value
+  try {
+    sync(baseline)
+    input.defaultValue = input.value
+    host.append(element)
+  } catch (error) {
+    events.abort()
+    widget.destroy()
+    element.remove()
+    throw error
+  }
 
   function position() {
-    if (!open || options.inline || !window) return
+    if (destroyed || !open || options.inline || !window) return
     const anchor = input.getBoundingClientRect()
     const width = Math.min(window.innerWidth - 16, Math.max(anchor.width, options.minWidth))
     popup.style.width = `${Math.max(1, width)}px`
@@ -110,12 +163,14 @@ function mountInput<Value>(host: HTMLElement, options: {
     popup.style.top = `${placement.openAbove ? anchor.top - popup.offsetHeight - 7 : anchor.bottom + 7}px`
   }
   function show() {
-    if (options.disabled || options.inline || open) return
+    if (destroyed || options.disabled || options.inline || open || !element.isConnected) return
     open = true
     popup.hidden = false
-    popup.showPopover?.()
-    input.setAttribute('aria-expanded', 'true')
-    position()
+    try {
+      popup.showPopover?.()
+      input.setAttribute('aria-expanded', 'true')
+      position()
+    } catch (error) { close(); throw error }
   }
   function close() {
     if (!open || options.inline) return
@@ -125,18 +180,23 @@ function mountInput<Value>(host: HTMLElement, options: {
     input.setAttribute('aria-expanded', 'false')
   }
   function commit() {
-    if (!dirty || input.readOnly || input.disabled) return true
-    const value = options.parse(input.value.trim(), widget.value)
-    if (value === undefined) { input.setAttribute('aria-invalid', 'true'); return false }
-    try { widget.setValue(value) }
-    catch (error) { if (!(error instanceof RangeError)) throw error; input.setAttribute('aria-invalid', 'true'); return false }
-    sync(widget.value)
-    options.onChange?.(widget.value, input.value ? 'input' : 'clear')
-    return true
+    if (!dirty || input.readOnly || input.disabled || destroyed || committing) return input.validity.valid
+    committing = true
+    try {
+      const value = options.parse(input.value.trim(), widget.value)
+      if (value === undefined) { invalid(true); return false }
+      const before = committedKey
+      try { widget.setValue(value) }
+      catch (error) { if (!(error instanceof RangeError)) throw error; invalid(true); return false }
+      sync(widget.value)
+      revision++
+      if (before !== committedKey) options.onChange?.(widget.value, input.value ? 'input' : 'clear')
+      return true
+    } finally { committing = false }
   }
   const listen = { signal: events.signal }
   input.addEventListener('click', show, listen)
-  input.addEventListener('input', () => { dirty = true; input.removeAttribute('aria-invalid') }, listen)
+  input.addEventListener('input', () => { dirty = true; invalid(false) }, listen)
   input.addEventListener('blur', event => { if (!open && !element.contains(event.relatedTarget as Node | null)) commit() }, listen)
   input.addEventListener('keydown', event => {
     if (event.isComposing) return
@@ -151,6 +211,33 @@ function mountInput<Value>(host: HTMLElement, options: {
     event.preventDefault(); event.stopPropagation(); sync(widget.value); close(); input.focus({ preventScroll: true })
   }, listen)
   const outside = (event: Event) => { if (!event.composedPath().includes(element)) { commit(); close() } }
+  const submit = (event: Event) => {
+    if (event.defaultPrevented || event.target !== input.form || destroyed || !dirty) return
+    try { if (!commit()) { event.preventDefault(); input.reportValidity() } }
+    catch (error) { event.preventDefault(); throw error }
+  }
+  const reset = (event: Event) => {
+    if (event.target !== input.form || destroyed) return
+    if (resetTask !== undefined) clearTimeout(resetTask)
+    resetTask = setTimeout(() => {
+      resetTask = undefined
+      if (destroyed || event.defaultPrevented || event.target !== input.form) return
+      const before = committedKey
+      widget.setValue(baseline)
+      sync(widget.value)
+      revision++
+      close()
+      if (before !== committedKey) options.onChange?.(widget.value, 'reset')
+    }, 0)
+  }
+  // The form may live in the document or in the input's shadow tree.
+  const eventRoot = element.getRootNode()
+  document.addEventListener('submit', submit, { ...listen, capture: true })
+  document.addEventListener('reset', reset, { ...listen, capture: true })
+  if (eventRoot !== document) {
+    eventRoot.addEventListener('submit', submit, { ...listen, capture: true })
+    eventRoot.addEventListener('reset', reset, { ...listen, capture: true })
+  }
   document.addEventListener('pointerdown', outside, { ...listen, capture: true })
   document.addEventListener('focusin', outside, listen)
   window?.addEventListener('resize', position, listen)
@@ -159,10 +246,19 @@ function mountInput<Value>(host: HTMLElement, options: {
   return {
     element, input,
     get value() { return widget.value },
-    set value(value) { widget.setValue(value); sync(widget.value) },
+    set value(value) {
+      if (destroyed) throw new Error('DatePickerInput has been destroyed')
+      widget.setValue(value); sync(widget.value); revision++
+    },
     open: show, close,
-    focus: () => input.focus({ preventScroll: true }),
-    destroy() { events.abort(); close(); widget.destroy(); element.remove() },
+    focus: () => { if (!destroyed) input.focus({ preventScroll: true }) },
+    destroy() {
+      if (destroyed) return
+      destroyed = true; revision++
+      if (resetTask !== undefined) clearTimeout(resetTask)
+      events.abort()
+      try { close() } finally { try { widget.destroy() } finally { element.remove() } }
+    },
   }
 }
 
@@ -172,12 +268,12 @@ export function createDatePickerInput(host: HTMLElement, config?: WheelInputOpti
 export function createDatePickerInput(host: HTMLElement, config: WheelInputOptions | CalendarInputOptions | TimeInputOptions | PeriodInputOptions = {}): DatePickerInput<Date | null> | DatePickerInput<CalendarSelectionValue> | DatePickerInput<string | null> {
   const format = resolveDateFormat(config.format ?? 'locale', config.options?.locale)
   if (config.view === 'calendar') {
-    const options = config.options ?? {}
+    const options = textDateBounds(config.options ?? {})
     const mode = options.mode ?? 'single'
     const initial = config.value ?? (mode === 'range' ? { start: null, end: null } : mode === 'multiple' ? [] : null)
     return mountInput<CalendarSelectionValue>(host, {
       label: config.label ?? options.pickerLabel ?? 'Choose date', placeholder: options.placeholder ?? dateTextPlaceholder(format, false),
-      minWidth: 256, disabled: options.disabled, inline: options.inline, readOnly: options.readOnly,
+      minWidth: 256, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, inline: options.inline, readOnly: options.readOnly,
       create: (host, onChange) => new CalendarDatePicker(host, { ...options, inline: true, value: initial, onChange }),
       format: value => formatSelectionText(value, format), parse: text => parseSelectionText(text, format, mode),
       closeAfter: (value, reason) => reason === 'clear' || ((options.closeOnSelect ?? mode !== 'multiple') && (mode !== 'range' || Boolean(value && 'end' in value && value.end))),
@@ -188,11 +284,11 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
     const options = config.options ?? {}
     return mountInput<string | null>(host, {
       label: config.label ?? options.pickerLabel ?? 'Choose time', placeholder: options.placeholder ?? 'HH:mm',
-      minWidth: 160, disabled: options.disabled, inline: options.inline,
+      minWidth: 160, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, inline: options.inline,
       create: (host, onChange) => new TimePicker(host, { ...options, inline: true, value: config.value ?? null, onChange }),
       format: value => value ?? '', parse: text => {
         if (!text) return null
-        try { return normalizeTimeValue(text, options) } catch { return undefined }
+        try { return normalizeTimeValue(text, options) === text ? text : undefined } catch (error) { if (error instanceof RangeError) return undefined; throw error }
       }, onChange: config.onChange,
     })
   }
@@ -202,19 +298,25 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
     return mountInput<string | null>(host, {
       label: config.label ?? options.pickerLabel ?? (precision === 'month' ? 'Choose month' : 'Choose year'),
       placeholder: precision === 'month' ? 'YYYY-MM' : 'YYYY',
-      minWidth: 256, disabled: options.disabled, readOnly: options.readOnly, inline: options.inline,
+      minWidth: 256, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, readOnly: options.readOnly, inline: options.inline,
       create: (host, onChange) => createPeriodPicker(host, { ...options, value: config.value ?? null, onChange }),
       format: value => value ?? '', parse: text => text ? parsePeriodValue(text, precision) ?? undefined : null,
       closeAfter: () => options.view !== 'wheel', onChange: config.onChange,
     })
   }
-  const options = config.options ?? {}
+  const options = textDateBounds(config.options ?? {}, config.options?.enableTime)
   return mountInput<Date | null>(host, {
     label: config.label ?? options.pickerLabel ?? 'Choose date', placeholder: options.placeholder ?? dateTextPlaceholder(format, options.enableTime ?? false),
-    minWidth: options.enableTime ? 368 : 256, disabled: options.disabled, inline: options.inline,
+    minWidth: options.enableTime ? 368 : 256, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, inline: options.inline,
     create: (host, onChange) => new DatePicker(host, { ...options, inline: true, value: config.value ?? null, onChange }),
     format: value => value ? formatDateText(value, format, options.enableTime) : '',
-    parse: (text, previous) => text ? parseDateText(text, format, options.enableTime, previous) : null,
+    parse: (text, previous) => {
+      if (!text) return null
+      const parsed = parseDateText(text, format, options.enableTime, previous)
+      if (!parsed) return undefined
+      const normalized = new DatePickerController(options, parsed).value
+      return normalized && formatDateText(normalized, format, options.enableTime) === formatDateText(parsed, format, options.enableTime) ? normalized : undefined
+    },
     onChange: config.onChange,
   })
 }

@@ -1,0 +1,45 @@
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { launchTestBrowser } from './browser-support.mjs'
+let browser,url
+before(async()=>{({browser,url}=await launchTestBrowser())})
+after(async()=>{await browser?.close()})
+test('editable inputs validate before native form submission and reset committed state',async()=>{
+ const page=await browser.newPage({timezoneId:'UTC'})
+ try{
+  await page.goto(url)
+  const result=await page.evaluate(async()=>{
+    const {createDatePickerInput}=await import('./dist/index.js')
+    const form=document.createElement('form');document.body.append(form)
+    const changes=[]
+    const field=createDatePickerInput(form,{view:'time',name:'time',value:'09:30',options:{minuteStep:15},onChange:(value,reason)=>changes.push([value,reason])})
+    const accepted=[]
+    form.addEventListener('submit',e=>{if(!e.defaultPrevented)accepted.push(new FormData(form).get('time'));e.preventDefault()})
+    const enter=value=>{field.input.value=value;field.input.dispatchEvent(new Event('input',{bubbles:true}));form.requestSubmit()}
+    enter('09:31');const invalid=!field.input.validity.valid
+    enter('09:45');enter('09:45')
+    form.reset();await new Promise(resolve=>setTimeout(resolve,30))
+    const result={accepted,invalid,reset:field.value,changes}
+    field.destroy();field.destroy();form.remove()
+    return result
+  })
+  assert.deepEqual(result,{accepted:['09:45','09:45'],invalid:true,reset:'09:30',changes:[['09:45','input'],['09:30','reset']]})
+ }finally{await page.close()}
+})
+test('text date panel never exposes years the input cannot format',async()=>{
+ const page=await browser.newPage({timezoneId:'UTC'})
+ try{
+  await page.goto(url)
+  const result=await page.evaluate(async()=>{
+    const {createDatePickerInput,localDate}=await import('./dist/index.js')
+    const host=document.createElement('div');document.body.append(host)
+    const field=createDatePickerInput(host,{format:'iso',value:localDate(9999,11,31),options:{inline:true,futureYears:5}})
+    const years=[...host.querySelectorAll('[role="listbox"][aria-label="Year"] [role="option"]')].map(e=>Number(e.textContent))
+    const before=field.input.value
+    field.value=localDate(10001,0,1)
+    const after=field.input.value
+    field.destroy();host.remove();return {before,after,max:Math.max(...years)}
+  })
+  assert.deepEqual(result,{before:'9999-12-31',after:'9999-12-31',max:9999})
+ }finally{await page.close()}
+})
