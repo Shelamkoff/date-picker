@@ -330,7 +330,7 @@ export class WheelColumn {
   }
 
   #canConsumeDelta(delta: number): boolean {
-    if (this.#hasLoopingItems()) return true
+    if (this.#hasLoopingItems()) return this.#items.length > 1 && this.#items.filter(item => !item.disabled).length > 1
     const target = this.#motion.target
     const next = this.#clampVirtualPosition(target + delta)
     return Math.abs(next - target) > POSITION_EPSILON
@@ -515,7 +515,7 @@ export class WheelColumn {
   }
 
   #handleKeydown = (event: KeyboardEvent): void => {
-    if (!this.#interactive || this.#destroyed) return
+    if (!this.#interactive || this.#destroyed || event.isComposing || event.defaultPrevented) return
 
     if (event.key === 'Backspace' && this.#inputBuffer) {
       event.preventDefault()

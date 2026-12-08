@@ -289,3 +289,21 @@ test('a successful nested option update while opening leaves the wheels interact
   })
   assert.deepEqual(result, { day: 16, open: true })
 })
+
+test('singleton looping columns do not consume scroll and hidden parts allocate no options', async () => {
+  const result = await check(async () => {
+    const { DatePicker, TimePicker, createPeriodPicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const time = new TimePicker(host, { inline: true, loop: true, value: '09:30', minTime: '09:30', maxTime: '09:30', formatMonth() { throw new Error('hidden month formatted') } })
+    const minute = host.querySelector('[aria-label="Minutes"]')
+    const consumed = !minute.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }))
+    const hiddenTime = [...host.querySelectorAll('.sdp-wheel[hidden] [role="option"]')].length
+    time.destroy()
+    const period = createPeriodPicker(host, { view: 'wheel', precision: 'year', value: '2026' })
+    const hiddenPeriod = [...host.querySelectorAll('.sdp-wheel[hidden] [role="option"]')].length
+    period.destroy(); host.remove()
+    return { consumed, hiddenTime, hiddenPeriod }
+  })
+  assert.deepEqual(result, { consumed: false, hiddenTime: 0, hiddenPeriod: 0 })
+})

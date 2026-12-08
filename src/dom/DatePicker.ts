@@ -542,11 +542,13 @@ export class DatePicker {
       const twoDigits = createNumberFormatter(view.locale, 2, false)
       const yearLabel = createNumberFormatter(view.locale, 1, false)
       items = {
-        day: numberItems(snapshot.columns.days, twoDigits),
-        month: numberItems(snapshot.columns.months, monthLabel),
-        year: numberItems(snapshot.columns.years, yearLabel),
-        hour: numberItems(snapshot.columns.hours, twoDigits),
-        minute: numberItems(snapshot.columns.minutes, twoDigits),
+        // Keep the wheel instances stable but do not allocate option nodes or
+        // invoke formatters for parts hidden by the widget's fixed precision.
+        day: view.timeOnly || view.precision !== 'day' ? [] : numberItems(snapshot.columns.days, twoDigits),
+        month: view.timeOnly || view.precision === 'year' ? [] : numberItems(snapshot.columns.months, monthLabel),
+        year: view.timeOnly ? [] : numberItems(snapshot.columns.years, yearLabel),
+        hour: snapshot.options.enableTime ? numberItems(snapshot.columns.hours, twoDigits) : [],
+        minute: snapshot.options.enableTime ? numberItems(snapshot.columns.minutes, twoDigits) : [],
       }
     }
     return { open, value, formatted, snapshot, items, invalid: view.invalid || controller.isOutOfRange }
