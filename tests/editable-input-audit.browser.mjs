@@ -228,7 +228,7 @@ test('flushFormReset synchronizes direct FormData reads without settling a reset
       document.body.append(form)
       const changes = []
       const other = document.createElement('input')
-      other.name = 'time'; other.value = 'unrelated'
+      other.name = 'time'; other.defaultValue = 'unrelated'
       form.append(other)
       const field = createDatePickerInput(form, { view: 'time', name: 'time', value: '09:30',
         onChange: (value, reason) => changes.push([value, reason]) })
