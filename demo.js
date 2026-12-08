@@ -145,7 +145,7 @@ const year = createPeriodPicker(byId('year-demo'), {
 })
 byId('year-result').textContent = year.value ?? 'null'
 
-const extended = new CalendarDatePicker(byId('extended-calendar'), {
+const extended = new CalendarDatePicker(byId('demo-extended-calendar'), {
   inline: true, mode: 'range', months: 2, monthYearNavigation: true,
   locale: 'en-GB', clearable: true,
   value: { start: new Date(2026, 6, 8), end: new Date(2026, 6, 14) },

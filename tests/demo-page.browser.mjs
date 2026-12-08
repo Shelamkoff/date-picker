@@ -33,10 +33,10 @@ test('Palm UI demo assets, themes and every selection family work in the assembl
       probe.remove()
       return getComputedStyle(document.querySelector('.hero-actions .palm-ui-button--primary')).backgroundColor === expected
     }), true, 'Primary button must use the Palm UI theme token')
-    for (const selector of ['#hero-picker .sdp-calendar__grid', '#calendar-single .sdp-datepicker', '#calendar-range .sdp-datepicker', '#calendar-multiple .sdp-datepicker', '#playground-picker .sdp-datepicker', '#time-demo .sdp-wheel', '#month-demo .sdp-period', '#year-demo .sdp-wheel', '#extended-calendar .sdp-calendar__grid', '#date-input-demo input', '#time-input-demo input', '#range-input-demo input', '#period-input-demo input']) {
+    for (const selector of ['#hero-picker .sdp-calendar__grid', '#calendar-single .sdp-datepicker', '#calendar-range .sdp-datepicker', '#calendar-multiple .sdp-datepicker', '#playground-picker .sdp-datepicker', '#time-demo .sdp-wheel', '#month-demo .sdp-period', '#year-demo .sdp-wheel', '#demo-extended-calendar .sdp-calendar__grid', '#date-input-demo input', '#time-input-demo input', '#range-input-demo input', '#period-input-demo input']) {
       assert.ok(await page.locator(selector).count(), 'Missing demo: ' + selector)
     }
-    await expect(page.locator('#extended-calendar .sdp-calendar__grid--next')).toBeVisible()
+    await expect(page.locator('#demo-extended-calendar .sdp-calendar__grid--next')).toBeVisible()
     await page.locator('#theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-palm-theme', 'paper')
     assert.notEqual(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--palm-color-bg-canvas').trim()), themed.canvas)

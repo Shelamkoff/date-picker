@@ -95,7 +95,7 @@ pre { margin: 0; min-width: 0; max-width: 100%; overflow: auto; padding: 16px; c
 .control-list .select-row { margin-top: 3px; }
 .wheel-live .eyebrow { margin-bottom: 12px; }
 .field-note { font-size: .75rem; color: var(--page-muted); margin: 12px 0 0; overflow-wrap: anywhere; }
-.extended-panel #extended-calendar { max-width: 100%; }
+.extended-panel #demo-extended-calendar { max-width: 100%; }
 .form-panel { grid-template-columns: minmax(0,1.2fr) minmax(0,.8fr); gap: 22px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
 .form-grid > * { min-width: 0; }
