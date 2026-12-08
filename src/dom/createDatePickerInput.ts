@@ -268,7 +268,7 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
     })
   }
   if (config.view === 'time') {
-    const options = config.options ?? {}
+    const options = { ...config.options }
     return mountInput<string | null>(host, {
       label: config.label ?? options.pickerLabel ?? 'Choose time', placeholder: options.placeholder ?? 'HH:mm',
       minWidth: 160, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, inline: options.inline,
@@ -280,7 +280,7 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
     })
   }
   if (config.view === 'period') {
-    const options = config.options ?? {}
+    const options = { ...config.options }
     const precision = options.precision ?? 'month'
     return mountInput<string | null>(host, {
       label: config.label ?? options.pickerLabel ?? (precision === 'month' ? 'Choose month' : 'Choose year'),

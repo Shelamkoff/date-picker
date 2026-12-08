@@ -23,11 +23,8 @@ function widgetOptions(options: TimePickerOptions): DatePickerWidgetOptions & In
 
 export class TimePicker {
   readonly #widget: DatePicker
-  #options: TimePickerOptions
-
   constructor(host: HTMLElement, options: TimePickerOptions = {}) {
-    this.#options = options
-    this.#widget = new DatePicker(host, { ...widgetOptions(options), value: options.value == null ? null : timeToDate(options.value) })
+    this.#widget = new DatePicker(host, { ...widgetOptions({ ...options }), value: options.value == null ? null : timeToDate(options.value) })
   }
 
   get element(): HTMLDivElement { return this.#widget.element }
@@ -38,12 +35,23 @@ export class TimePicker {
   setValue(value: string | null): void { this.#widget.setValue(value === null ? null : timeToDate(value)) }
 
   update(options: Partial<TimePickerOptions>): void {
-    const next = { ...this.#options, ...options }
-    this.#widget.update({
-      ...widgetOptions(next),
-      ...(options.value !== undefined ? { value: options.value === null ? null : timeToDate(options.value) } : {}),
+    // DatePicker owns the effective settings and its mutation revision.
+    // Forward only the requested patch; storing a second configuration would
+    // let caller mutations or a superseded reentrant update restore old bounds.
+    const { value, minTime, maxTime, now, minuteStep, formatValue, onChange, ...view } = options
+    const converted = timePickerDateOptions({
+      ...(now !== undefined ? { now } : {}),
     })
-    this.#options = next
+    this.#widget.update({
+      ...view,
+      ...(Object.hasOwn(options, 'minTime') ? { minDate: timeToDate(minTime ?? '00:00') } : {}),
+      ...(Object.hasOwn(options, 'maxTime') ? { maxDate: timeToDate(maxTime ?? '23:59') } : {}),
+      ...(Object.hasOwn(options, 'minuteStep') ? { minuteStep: minuteStep ?? 1 } : {}),
+      ...(Object.hasOwn(options, 'now') ? { now: converted.now } : {}),
+      ...(Object.hasOwn(options, 'formatValue') ? { formatValue: (date: Date) => formatValue?.(formatTimeValue(date)) ?? formatTimeValue(date) } : {}),
+      ...(Object.hasOwn(options, 'onChange') ? { onChange: (date: Date | null, reason: DatePickerChangeReason) => onChange?.(date ? formatTimeValue(date) : null, reason) } : {}),
+      ...(value !== undefined ? { value: value === null ? null : timeToDate(value) } : {}),
+    })
   }
 
   open(): void { this.#widget.open() }

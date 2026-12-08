@@ -20,6 +20,7 @@ export function formatTimeValue(value: Date): string {
 }
 
 export function timePickerDateOptions(options: TimePickerConstraints) {
+  const now = options.now
   return {
     enableTime: true,
     pastYears: 0,
@@ -27,7 +28,7 @@ export function timePickerDateOptions(options: TimePickerConstraints) {
     minDate: timeToDate(options.minTime ?? '00:00'),
     maxDate: timeToDate(options.maxTime ?? '23:59'),
     minuteStep: options.minuteStep ?? 1,
-    now: () => timeToDate(formatTimeValue(options.now?.() ?? new Date())),
+    now: () => timeToDate(formatTimeValue(now?.() ?? new Date())),
   }
 }
 

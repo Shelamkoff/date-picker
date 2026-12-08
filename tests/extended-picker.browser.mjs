@@ -139,3 +139,39 @@ test('calendar reuses locale weekday/date formatters across navigation and updat
     assert.deepEqual(result, {initial:3, afterNavigation:3, afterLocale:6, afterWeekStart:6, title:'Tuesday, July 14, 2026', russian:'вс', monday:'пн'})
   } finally { await page.close() }
 })
+
+test('time updates preserve captured constraints and the latest reentrant configuration',async()=>{
+ const page=await browser.newPage({timezoneId:'UTC'})
+ try{
+  await page.goto(url)
+  const result=await page.evaluate(async()=>{
+    const {TimePicker,createDatePickerInput}=await import('./dist/index.js')
+    const host=document.createElement('div');document.body.append(host)
+    const options={minTime:'09:00',value:'10:00',inline:true}
+    const time=new TimePicker(host,options)
+    options.minTime='11:00';time.update({pickerLabel:'New label'})
+    const mutation=time.value
+    let nested=false
+    time.update({formatValue(value){
+      if(!nested){nested=true;time.update({minTime:'12:00',formatValue:null})}
+      return value
+    }})
+    const afterNested=time.value
+    time.update({pickerLabel:'Changed'});time.setValue('10:30')
+    const afterLater=time.value
+    time.update({minTime:null});time.setValue('10:30')
+    const clearedBound=time.value
+    time.destroy()
+    const settings={minuteStep:15}
+    const field=createDatePickerInput(host,{view:'time',value:'09:30',options:settings})
+    settings.minuteStep=1
+    field.input.value='09:31'
+    field.input.dispatchEvent(new Event('input',{bubbles:true}))
+    field.input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))
+    const input={value:field.value,text:field.input.value,valid:field.input.validity.valid}
+    field.destroy();host.remove()
+    return {mutation,afterNested,afterLater,clearedBound,input}
+  })
+  assert.deepEqual(result,{mutation:'10:00',afterNested:'12:00',afterLater:'12:00',clearedBound:'10:30',input:{value:'09:30',text:'09:31',valid:false}})
+ }finally{await page.close()}
+})

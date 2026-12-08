@@ -29,3 +29,11 @@ test('time, period and editable date helpers expose validated canonical values',
   assert.equal(formatDateText(date, 'iso'), '2028-02-29')
   assert.equal(parseDateText('29.02.2027', 'dmy'), undefined)
 })
+
+test('time constraints capture the clock callback at configuration time',async()=>{
+ const {timePickerDateOptions,formatTimeValue}=await import('../dist/core/index.js')
+ const options={now:()=>new Date(2026,6,14,9,30)}
+ const captured=timePickerDateOptions(options)
+ options.now=()=>new Date(2026,6,14,11,45)
+ assert.equal(formatTimeValue(captured.now()),'09:30')
+})
