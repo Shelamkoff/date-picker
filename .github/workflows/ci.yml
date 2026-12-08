@@ -88,7 +88,6 @@ jobs:
     timeout-minutes: 10
     env:
       TZ: UTC
-      RELEASE_PACKAGE_DIR: ${{ runner.temp }}/release-package
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -99,12 +98,14 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run test:package
+        env:
+          RELEASE_PACKAGE_DIR: ${{ runner.temp }}/release-package
       - name: Verify the exact archive checksum
-        working-directory: ${{ env.RELEASE_PACKAGE_DIR }}
+        working-directory: ${{ runner.temp }}/release-package
         run: sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: date-picker-npm-${{ github.sha }}
-          path: ${{ env.RELEASE_PACKAGE_DIR }}
+          path: ${{ runner.temp }}/release-package
           if-no-files-found: error
           retention-days: 30
