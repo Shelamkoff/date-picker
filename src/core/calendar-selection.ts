@@ -198,6 +198,8 @@ export class CalendarSelectionController {
   #month: number
   #hoverDay: number | null = null
   #listeners = new Set<CalendarSelectionListener>()
+  #pendingEvents: CalendarSelectionEvent[] = []
+  #emitting = false
   #evaluating = false
   #validatedCivilRange: { zone: string; first: number; last: number } | null = null
 
@@ -236,8 +238,20 @@ export class CalendarSelectionController {
   }
 
   #emit(event: CalendarSelectionEvent): void {
-    for (const listener of [...this.#listeners]) {
-      listener(event.type === 'change' ? { ...event, value: cloneValue(event.value) } : event)
+    if (this.#listeners.size === 0) return
+    this.#pendingEvents.push(event)
+    if (this.#emitting) return
+    this.#emitting = true
+    try {
+      for (let index = 0; index < this.#pendingEvents.length; index += 1) {
+        const pending = this.#pendingEvents[index]!
+        for (const listener of [...this.#listeners]) {
+          listener(pending.type === 'change' ? { ...pending, value: cloneValue(pending.value) } : { ...pending })
+        }
+      }
+    } finally {
+      this.#pendingEvents = []
+      this.#emitting = false
     }
   }
 
