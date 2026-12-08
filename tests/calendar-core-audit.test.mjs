@@ -182,3 +182,26 @@ test('calendar clock callback recursion is rejected and does not leave a stuck g
   nested = false
   assert.equal(picker.getMonth().month,7)
 })
+
+test('long range validation cache follows timezone changes and never caches predicates', () => {
+  const previousZone = process.env.TZ
+  try {
+    process.env.TZ = 'UTC'
+    const picker = new CalendarSelectionController({mode:'range'}, {start:new Date(2011,10,1),end:null})
+    picker.hover(new Date(2012,0,10))
+    assert.ok(picker.getMonth().days.some(day=>day.preview))
+    process.env.TZ = 'Pacific/Apia'
+    assert.equal(picker.select(new Date(2012,0,10)), false)
+    assert.equal(picker.value.end, null)
+    let blocked = false
+    const dynamic = new CalendarSelectionController({mode:'range',disabledDate:date=>blocked&&date.getDate()===15},
+      {start:new Date(2026,0,1),end:null})
+    dynamic.hover(new Date(2026,2,1))
+    blocked = true
+    assert.equal(dynamic.select(new Date(2026,2,1)), false)
+    assert.equal(dynamic.value.end,null)
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ
+    else process.env.TZ = previousZone
+  }
+})
