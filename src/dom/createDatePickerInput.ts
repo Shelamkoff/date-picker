@@ -33,6 +33,8 @@ export interface DatePickerInput<Value> {
   open(): void
   close(): void
   focus(): void
+  /** Rebind native form listeners after moving the field into a different tree. */
+  refreshFormOwner(): void
   destroy(): void
 }
 
@@ -107,6 +109,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   let revision = 0
   let committedKey = ''
   let resetTask: ReturnType<typeof setTimeout> | undefined
+  let eventRoot: Node | undefined
   function invalid(value: boolean) {
     input.setCustomValidity(value ? options.invalidMessage ?? 'Enter an available value.' : '')
     if (value) input.setAttribute('aria-invalid', 'true')
@@ -150,6 +153,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     popup.style.top = `${placement.openAbove ? anchor.top - popup.offsetHeight - 7 : anchor.bottom + 7}px`
   }
   function show() {
+    bindEventRoot()
     if (destroyed || options.disabled || options.inline || open || !element.isConnected) return
     open = true
     popup.hidden = false
@@ -183,7 +187,9 @@ function mountInput<Value>(host: HTMLElement, options: {
   }
   const listen = { signal: events.signal }
   input.addEventListener('click', show, listen)
-  input.addEventListener('input', () => { dirty = true; invalid(false) }, listen)
+  input.addEventListener('input', () => { bindEventRoot(); dirty = true; invalid(false) }, listen)
+  element.addEventListener('focusin', bindEventRoot, listen)
+  element.addEventListener('pointerdown', bindEventRoot, listen)
   input.addEventListener('blur', event => { if (!open && !element.contains(event.relatedTarget as Node | null)) commit() }, listen)
   input.addEventListener('keydown', event => {
     if (event.isComposing) return
@@ -218,13 +224,23 @@ function mountInput<Value>(host: HTMLElement, options: {
     }, 0)
   }
   // The form may live in the document or in the input's shadow tree.
-  const eventRoot = element.getRootNode()
+  function bindEventRoot() {
+    if (destroyed) return
+    const next = element.getRootNode()
+    if (next === eventRoot) return
+    if (eventRoot && eventRoot !== document) {
+      eventRoot.removeEventListener('submit', submit, true)
+      eventRoot.removeEventListener('reset', reset, true)
+    }
+    eventRoot = next
+    if (next !== document) {
+      next.addEventListener('submit', submit, { ...listen, capture: true })
+      next.addEventListener('reset', reset, { ...listen, capture: true })
+    }
+  }
   document.addEventListener('submit', submit, { ...listen, capture: true })
   document.addEventListener('reset', reset, { ...listen, capture: true })
-  if (eventRoot !== document) {
-    eventRoot.addEventListener('submit', submit, { ...listen, capture: true })
-    eventRoot.addEventListener('reset', reset, { ...listen, capture: true })
-  }
+  bindEventRoot()
   document.addEventListener('pointerdown', outside, { ...listen, capture: true })
   document.addEventListener('focusin', outside, listen)
   window?.addEventListener('resize', position, listen)
@@ -235,15 +251,18 @@ function mountInput<Value>(host: HTMLElement, options: {
     get value() { return widget.value },
     set value(value) {
       if (destroyed) throw new Error('DatePickerInput has been destroyed')
+      bindEventRoot()
       widget.setValue(value); sync(widget.value); revision++
     },
     open: show, close,
-    focus: () => { if (!destroyed) input.focus({ preventScroll: true }) },
+    focus: () => { if (!destroyed) { bindEventRoot(); input.focus({ preventScroll: true }) } },
+    refreshFormOwner: bindEventRoot,
     destroy() {
       if (destroyed) return
       destroyed = true; revision++
       if (resetTask !== undefined) clearTimeout(resetTask)
       events.abort()
+      eventRoot = undefined
       try { close() } finally { try { widget.destroy() } finally { element.remove() } }
     },
   }

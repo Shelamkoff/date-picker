@@ -61,3 +61,46 @@ test('editable wheel accepts a repeated wall minute when only the later occurren
   assert.deepEqual(result,{value:'2024-11-03T06:45:00.000Z',text:'2024-11-03T01:45',valid:true})
  }finally{await page.close()}
 })
+
+
+test('editable form listeners follow tree moves on interaction and explicit refresh', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const detached = document.createElement('div')
+      const field = createDatePickerInput(detached, { view: 'time', name: 'time', value: '09:30' })
+      const outer = document.createElement('div')
+      document.body.append(outer)
+      const shadow = outer.attachShadow({ mode: 'open' })
+      const form = document.createElement('form')
+      shadow.append(form)
+      form.append(detached)
+      const accepted = []
+      form.addEventListener('submit', event => {
+        if (!event.defaultPrevented) accepted.push(new FormData(form).get('time'))
+        event.preventDefault()
+      })
+      field.input.value = '10:15'
+      field.input.dispatchEvent(new Event('input', { bubbles: true }))
+      form.requestSubmit()
+      const committed = field.value
+      const another = document.createElement('div')
+      document.body.append(another)
+      const second = another.attachShadow({ mode: 'closed' })
+      const newForm = document.createElement('form')
+      second.append(newForm)
+      newForm.append(detached)
+      field.refreshFormOwner()
+      newForm.reset()
+      await new Promise(resolve => setTimeout(resolve, 30))
+      const reset = field.value
+      field.destroy()
+      outer.remove()
+      another.remove()
+      return { accepted, committed, reset }
+    })
+    assert.deepEqual(result, { accepted: ['10:15'], committed: '10:15', reset: '09:30' })
+  } finally { await page.close() }
+})
