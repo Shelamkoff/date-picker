@@ -1,3 +1,4 @@
+import { currentTimeZone } from './time-zone.js'
 import { civilDayExists, cloneDate, dayInterval, daysInMonth, isValidDate } from './calendar.js'
 
 export type CalendarSelectionMode = 'single' | 'range' | 'multiple'
@@ -343,7 +344,7 @@ export class CalendarSelectionController {
     // A long range preview is often extended a day at a time. Cache only
     // existence of civil days in one contiguous interval, not user predicates
     // or selection constraints. Recheck endpoints and the host zone every time.
-    const zone = length > 32 ? new Intl.DateTimeFormat().resolvedOptions().timeZone : undefined
+    const zone = length > 32 ? currentTimeZone() : undefined
     // In UTC all intermediate Gregorian dates exist once the endpoints do.
     if (zone === 'UTC') return true
     const cached = zone && this.#validatedCivilRange?.zone === zone ? this.#validatedCivilRange : null
