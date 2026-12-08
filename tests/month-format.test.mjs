@@ -32,3 +32,25 @@ test('cached date labels follow changes to the host time zone', () => {
     else process.env.TZ = prior
   }
 })
+
+test('civil date formatting equals native Gregorian formatting across historical offsets and Date limits', () => {
+  const prior = process.env.TZ
+  try {
+    for (const zone of ['UTC','America/New_York','Asia/Kathmandu','Pacific/Apia','Australia/Lord_Howe']) {
+      process.env.TZ = zone
+      for (const date of [new Date('1900-01-01T00:00:00Z'), new Date('2024-11-03T06:30:00Z'), new Date('0000-01-01T00:00:00Z'), new Date(-8640000000000000), new Date(8640000000000000)]) {
+        for (const time of [false,true]) {
+          const options = {calendar:'gregory',day:'2-digit',month:'2-digit',year:'numeric',
+            ...(date.getFullYear()<=0?{era:'short'}:{}),
+            ...(time?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{})}
+          for (const locale of ['en-US','ru-RU','ar-EG','th-TH']) {
+            assert.equal(formatDatePickerValue(date,time,locale),new Intl.DateTimeFormat(locale,options).format(date),zone+' '+locale+' '+date.toISOString())
+          }
+        }
+      }
+    }
+  } finally {
+    if (prior === undefined) delete process.env.TZ
+    else process.env.TZ = prior
+  }
+})

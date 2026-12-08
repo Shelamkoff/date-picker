@@ -31,21 +31,30 @@ export function formatDatePickerValue(
   enableTime: boolean,
   locale = 'en-US',
 ): string {
-  const era = Date.prototype.getFullYear.call(value) <= 0
-  // The host zone can change during the lifetime of a Node process or page.
-  // Cache a formatter only for its actual zone, not its creation environment.
-  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
-  const key = JSON.stringify([locale, enableTime, era, timeZone])
-  const formatter = cached(dateFormatterCache, key, () => new Intl.DateTimeFormat(locale, {
+  const year = Date.prototype.getFullYear.call(value)
+  const era = year <= 0
+  // Only local civil fields are displayed (never the zone name or offset).
+  // Carry these fields in UTC so a cached formatter cannot use a stale
+  // default zone, without constructing a new Intl formatter on every call.
+  const nominal = new Date(0)
+  nominal.setUTCFullYear(year, Date.prototype.getMonth.call(value), Date.prototype.getDate.call(value))
+  if (enableTime) nominal.setUTCHours(Date.prototype.getHours.call(value), Date.prototype.getMinutes.call(value))
+  const options: Intl.DateTimeFormatOptions = {
     calendar: 'gregory',
-    timeZone,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
     ...(era ? { era: 'short' } : {}),
     ...(enableTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' as const } : {}),
-  }))
-  return formatter.format(value)
+  }
+  if (!Number.isFinite(nominal.getTime())) {
+    // At a Date limit, a valid local civil time may not fit the UTC carrier.
+    // The original instant is still valid. Keep the platform's exact result.
+    return new Intl.DateTimeFormat(locale, options).format(value)
+  }
+  const key = JSON.stringify([locale, enableTime, era])
+  const formatter = cached(dateFormatterCache, key, () => new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }))
+  return formatter.format(nominal)
 }
 
 export function createMonthFormatter(
