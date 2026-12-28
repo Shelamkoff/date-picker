@@ -401,3 +401,47 @@ for (const scenario of ['silent corrections', 'post-reset edits']) {
     } finally { await page.close() }
   })
 }
+
+test('Escape discards a silent edit even with the panel closed, but leaves a clean field alone', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const field = createDatePickerInput(document.body, { view: 'time', value: '12:00' })
+      const escape = () => field.input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', bubbles: true, cancelable: true,
+      }))
+      try {
+        field.input.value = '12:30'
+        const handled = !escape()
+        return [handled, field.input.value, field.value, escape()]
+      } finally { field.destroy() }
+    })
+    assert.deepEqual(result, [true, '12:00', '12:00', true])
+  } finally { await page.close() }
+})
+
+test('Escape after a form reset keeps the native default and the reset notification', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const form = document.createElement('form')
+      document.body.append(form)
+      const changes = []
+      const field = createDatePickerInput(form, {
+        view: 'time', value: '12:00', onChange: (value, reason) => changes.push([value, reason]),
+      })
+      try {
+        field.value = '13:00'
+        form.reset()
+        field.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        field.flushFormReset()
+        return [field.input.value, field.value, changes]
+      } finally { field.destroy(); form.remove() }
+    })
+    assert.deepEqual(result, ['12:00', '12:00', [['12:00', 'reset']]])
+  } finally { await page.close() }
+})
