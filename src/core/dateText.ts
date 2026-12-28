@@ -1,6 +1,6 @@
 import type { DateBounds } from './types.js'
 import type { CalendarSelectionMode, CalendarSelectionValue } from './calendar-selection.js'
-import { dayInterval, exactLocalDateTimes, isValidDate, cloneDate, yearInterval } from './calendar.js'
+import { dayInterval, exactLocalDateTimes, isValidDate, cloneDate, startOfDay, yearInterval } from './calendar.js'
 
 export const dateFieldFormats = ['locale', 'iso', 'dmy', 'mdy'] as const
 export type DateFieldFormat = typeof dateFieldFormats[number]
@@ -86,6 +86,14 @@ export function resolveDateTextBounds<T extends { readonly minDate?: Date | null
   if (options.maxDate != null && !isValidDate(options.maxDate)) throw new RangeError('Invalid maxDate')
   const minDate = options.minDate && options.minDate > lower ? cloneDate(options.minDate) : lower
   const maxDate = options.maxDate && options.maxDate < upper ? cloneDate(options.maxDate) : upper
-  if (minDate > maxDate) throw new RangeError('Date bounds are outside the text date domain')
+  if (minDate > maxDate) {
+    // The date-only upper bound is the first valid instant of its day.
+    // Later times on that same day still leave one selectable date.
+    if (!enableTime && startOfDay(minDate).getTime() === startOfDay(maxDate).getTime()) {
+      const day = startOfDay(minDate)
+      return { ...options, minDate: day, maxDate: cloneDate(day) }
+    }
+    throw new RangeError('Date bounds are outside the text date domain')
+  }
   return { ...options, minDate, maxDate }
 }

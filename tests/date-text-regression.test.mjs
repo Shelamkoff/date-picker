@@ -67,3 +67,13 @@ test('typed repeated local minutes resolve only occurrences inside the time boun
     else process.env.TZ = previousZone
   }
 })
+
+test('date-only input bounds keep the final printable day regardless of the minimum time', async () => {
+  const { resolveDateTextBounds, localDate } = await import('../dist/core/index.js')
+  const minDate = localDate(9999, 11, 31, 12, 30)
+  const bounds = resolveDateTextBounds({ minDate })
+  assert.equal(formatDateText(bounds.minDate, 'iso'), '9999-12-31')
+  assert.equal(bounds.minDate.getTime(), bounds.maxDate.getTime())
+  assert.equal(resolveDateTextBounds({ minDate }, true).minDate.getTime(), minDate.getTime())
+  assert.equal(minDate.getHours(), 12)
+})
