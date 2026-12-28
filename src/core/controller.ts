@@ -246,7 +246,7 @@ export class DatePickerController {
     const configuration = resolveConfiguration(this.#options, options)
     const hasValue = state !== undefined
     const requestedValue = hasValue ? state.value : this.#value
-    if (requestedValue != null && !isValidDate(requestedValue)) {
+    if (requestedValue !== null && !isValidDate(requestedValue)) {
       throw new RangeError('value must be null or a valid Date')
     }
 

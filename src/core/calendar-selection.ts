@@ -585,6 +585,8 @@ export class CalendarSelectionController {
     const ordinal = range?.start && !range.end && date && isValidDate(date) ? dayNumber(date) : null
     const next = ordinal !== null && this.#rangeAllowed(dayNumber(range!.start!), ordinal) ? ordinal : null
     if (next === this.#hoverDay) return
+    // Validate the visible cells before publishing a preview to renderers.
+    this.getMonth()
     this.#hoverDay = next
     this.#emit({ type: 'state', reason: 'hover' })
   }

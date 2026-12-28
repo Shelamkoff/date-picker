@@ -249,3 +249,13 @@ test('wheel clock callbacks cannot recursively mutate the controller or leave it
   assert.equal(controller.selectNow().getTime(), seed.getTime())
   assert.deepEqual(events, [])
 })
+
+test('a configuration with a missing value cannot commit the draft or replace bounds', () => {
+  const controller = new DatePickerController({ now: () => localDate(2026, 3, 10) })
+  const before = controller.snapshot
+  const events = []
+  controller.subscribe(event => events.push(event))
+  assert.throws(() => controller.configure({ minDate: localDate(2027, 1, 1) }, {}), RangeError)
+  assert.deepEqual(controller.snapshot, before)
+  assert.deepEqual(events, [])
+})

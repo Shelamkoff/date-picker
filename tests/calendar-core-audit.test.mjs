@@ -205,3 +205,27 @@ test('long range validation cache follows timezone changes and never caches pred
     else process.env.TZ = previousZone
   }
 })
+
+test('a failed month read cannot publish or replace the current range preview', () => {
+  const start = date(2026, 10, 9)
+  let failing = false
+  const picker = new CalendarSelectionController({
+    mode: 'range', now: () => start,
+    disabledDate(candidate) {
+      if (failing && candidate.getDate() === 20) throw new Error('unavailable cell')
+      return false
+    },
+  }, { start, end: null })
+  const preview = () => picker.getMonth().days.filter(cell => cell.preview).map(cell => cell.day)
+  picker.hover(date(2026, 10, 10))
+  const events = []
+  picker.subscribe(event => events.push(event))
+  failing = true
+  assert.throws(() => picker.hover(date(2026, 10, 12)), /unavailable cell/)
+  failing = false
+  assert.deepEqual(events, [])
+  assert.deepEqual(preview(), [9, 10])
+  picker.hover(date(2026, 10, 12))
+  assert.deepEqual(preview(), [9, 10, 11, 12])
+  assert.deepEqual(events, [{ type: 'state', reason: 'hover' }])
+})
