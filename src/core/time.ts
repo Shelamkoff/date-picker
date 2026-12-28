@@ -1,3 +1,4 @@
+import { isValidDate } from './calendar.js'
 import { DatePickerController } from './controller.js'
 
 export interface TimePickerConstraints {
@@ -8,6 +9,7 @@ export interface TimePickerConstraints {
 }
 
 export function timeToDate(value: string): Date {
+  if (typeof value !== 'string') throw new RangeError('Time must be in HH:mm format')
   const match = /^(\d{2}):(\d{2})$/.exec(value)
   const hours = Number(match?.[1])
   const minutes = Number(match?.[2])
@@ -16,6 +18,7 @@ export function timeToDate(value: string): Date {
 }
 
 export function formatTimeValue(value: Date): string {
+  if (!isValidDate(value)) throw new RangeError('Time requires a valid Date')
   return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`
 }
 

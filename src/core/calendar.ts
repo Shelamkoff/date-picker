@@ -183,11 +183,17 @@ export function normalizeBounds(
   return { min, max }
 }
 
-export function clampDate(date: Date, bounds: DateBounds): Date {
+function validBounds(min: Date | null, max: Date | null): boolean {
+  return (min == null || isValidDate(min)) && (max == null || isValidDate(max))
+    && (min == null || max == null || min.getTime() <= max.getTime())
+}
+
+export function clampDate(date: Date, { min, max }: DateBounds): Date {
   if (!isValidDate(date)) throw new RangeError('date must be a valid Date')
+  if (!validBounds(min, max)) throw new RangeError('Invalid or inverted date bounds')
   const time = date.getTime()
-  if (bounds.min && time < bounds.min.getTime()) return cloneDate(bounds.min)
-  if (bounds.max && time > bounds.max.getTime()) return cloneDate(bounds.max)
+  if (min && time < min.getTime()) return cloneDate(min)
+  if (max && time > max.getTime()) return cloneDate(max)
   return cloneDate(date)
 }
 
@@ -429,11 +435,10 @@ export function nearestExistingCivilDateInYear(
   return null
 }
 
-export function rangeIntersects(start: Date, end: Date, bounds: DateBounds): boolean {
-  if (!isValidDate(start) || !isValidDate(end)) return false
-  if (bounds.min && end.getTime() < bounds.min.getTime()) return false
-  if (bounds.max && start.getTime() > bounds.max.getTime()) return false
-  return true
+export function rangeIntersects(start: Date, end: Date, { min, max }: DateBounds): boolean {
+  if (!isValidDate(start) || !isValidDate(end) || !validBounds(min, max)) return false
+  const first = start.getTime(), last = end.getTime()
+  return first <= last && (!min || last >= min.getTime()) && (!max || first <= max.getTime())
 }
 
 export function dayInterval(

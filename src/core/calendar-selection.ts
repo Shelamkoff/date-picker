@@ -384,14 +384,14 @@ export class CalendarSelectionController {
     if (value === null || Array.isArray(value) || isValidDate(value) || typeof value !== 'object') {
       throw new TypeError('Range selection requires { start, end }')
     }
-    const range = value as CalendarRange
-    if (range.start === null) {
-      if (range.end !== null) throw new RangeError('Range end requires a start')
+    const { start: rawStart, end: rawEnd } = value as CalendarRange
+    if (rawStart === null) {
+      if (rawEnd !== null) throw new RangeError('Range end requires a start')
       return { start: null, end: null }
     }
-    const start = normalize(range.start)
-    if (range.end === null) return { start, end: null }
-    const end = normalize(range.end)
+    const start = normalize(rawStart)
+    if (rawEnd === null) return { start, end: null }
+    const end = normalize(rawEnd)
     if (!this.#rangeAllowed(dayNumber(start), dayNumber(end))) throw new UnavailableSelectionError('Invalid date range')
     return dayNumber(start) <= dayNumber(end) ? { start, end } : { start: end, end: start }
   }
