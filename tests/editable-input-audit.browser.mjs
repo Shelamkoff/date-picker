@@ -306,3 +306,98 @@ test('closing a native popover from the host synchronizes the input and allows r
     assert.deepEqual(result, [['false', true], true])
   } finally { await page.close() }
 })
+
+test('submit and Enter validate the actual field text even without input events', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const form = document.createElement('form')
+      document.body.append(form)
+      const changes = []
+      const field = createDatePickerInput(form, {
+        name: 'time', view: 'time', value: '09:30', options: { minuteStep: 15 },
+        onChange: (value, reason) => changes.push([value, reason]),
+      })
+      const accepted = []
+      form.addEventListener('submit', event => {
+        if (!event.defaultPrevented) accepted.push([new FormData(form).get('time'), field.value])
+        event.preventDefault()
+      })
+      try {
+        field.input.value = '09:45'
+        form.requestSubmit()
+        field.input.value = '10:00'
+        field.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        field.input.value = '10:01'
+        form.requestSubmit()
+        return { accepted, changes, valid: field.input.validity.valid, value: field.value }
+      } finally { field.destroy(); form.remove() }
+    })
+    assert.deepEqual(result, {
+      accepted: [['09:45', '09:45']], changes: [['09:45', 'input'], ['10:00', 'input']],
+      valid: false, value: '10:00',
+    })
+  } finally { await page.close() }
+})
+
+test('close during beforetoggle leaves no visible or expanded popover', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const field = createDatePickerInput(document.body, { view: 'time', value: '12:00' })
+      const panel = document.getElementById(field.input.getAttribute('aria-controls'))
+      const state = () => [field.input.getAttribute('aria-expanded'), panel.hidden, panel.matches(':popover-open')]
+      try {
+        panel.addEventListener('beforetoggle', () => field.close(), { once: true })
+        field.open()
+        const closed = state()
+        field.open()
+        const reopened = state()
+        field.close()
+        return [closed, reopened, state()]
+      } finally { field.destroy() }
+    })
+    assert.deepEqual(result, [['false', true, false], ['true', false, true], ['false', true, false]])
+  } finally { await page.close() }
+})
+
+for (const scenario of ['silent corrections', 'post-reset edits']) {
+  test(scenario + ' take precedence over a stale draft when submitting a form', async () => {
+    const page = await browser.newPage()
+    try {
+      await page.goto(url)
+      const result = await page.evaluate(async scenario => {
+        const { createDatePickerInput } = await import('./dist/index.js')
+        const form = document.createElement('form')
+        document.body.append(form)
+        const field = createDatePickerInput(form, {
+          name: 'time', view: 'time', value: '09:30', options: { minuteStep: 15 },
+        })
+        const accepted = []
+        form.addEventListener('submit', event => {
+          if (!event.defaultPrevented) accepted.push([new FormData(form).get('time'), field.value])
+          event.preventDefault()
+        })
+        try {
+          if (scenario === 'silent corrections') {
+            field.input.value = '10:01'
+            form.requestSubmit()
+            if (field.input.validity.valid) throw new Error('an invalid time was accepted')
+          } else {
+            field.value = '10:30'
+            form.reset()
+          }
+          field.input.value = '11:00'
+          form.requestSubmit()
+          await new Promise(resolve => setTimeout(resolve, 0))
+          return [accepted, field.input.value, field.value, field.input.validity.valid]
+        } finally { field.destroy(); form.remove() }
+      }, scenario)
+      assert.deepEqual(result, [[['11:00', '11:00']], '11:00', '11:00', true])
+    } finally { await page.close() }
+  })
+}

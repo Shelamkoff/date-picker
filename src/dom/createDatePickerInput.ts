@@ -117,8 +117,29 @@ function mountInput<Value>(host: HTMLElement, options: {
   const resetTasks = new Map<ReturnType<typeof setTimeout>, { event: Event; settle: () => void }>()
   let eventRoot: Node | undefined
   let releaseOutside: (() => void) | undefined
+  let releaseValueWatch: (() => void) | undefined
+  function watchInvalidValue() {
+    // Native validation runs before submit. A script correcting .value
+    // without an input event must be able to clear our stale custom error.
+    // Only shadow the native setter while our own error is present.
+    if (releaseValueWatch || !Object.isExtensible(input) || Object.prototype.hasOwnProperty.call(input, 'value')) return
+    const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')
+    if (!descriptor?.get || !descriptor.set) return
+    const write = descriptor.set
+    function set(this: HTMLInputElement, text: string) {
+      write.call(this, text)
+      if (this === input && input.value !== draftText) readDraft()
+    }
+    Object.defineProperty(input, 'value', { configurable: true, get: descriptor.get, set })
+    releaseValueWatch = () => {
+      if (Object.getOwnPropertyDescriptor(input, 'value')?.set === set) Reflect.deleteProperty(input, 'value')
+      releaseValueWatch = undefined
+    }
+  }
   function invalid(value: boolean) {
     invalidDraft = value
+    if (value) watchInvalidValue()
+    else releaseValueWatch?.()
     input.setCustomValidity(value ? options.invalidMessage ?? 'Enter an available value.' : '')
     if (value) input.setAttribute('aria-invalid', 'true')
     else input.removeAttribute('aria-invalid')
@@ -168,6 +189,8 @@ function mountInput<Value>(host: HTMLElement, options: {
     popup.hidden = false
     try {
       popup.showPopover?.()
+      // beforetoggle can call close() before the browser actually opens the panel.
+      if (!open) { hideNativePopover(); return }
       // A host can cancel beforetoggle without showPopover throwing.
       if (typeof popup.showPopover === 'function' && !popup.matches(':popover-open')) {
         close()
@@ -177,16 +200,28 @@ function mountInput<Value>(host: HTMLElement, options: {
       position()
     } catch (error) { close(); throw error }
   }
+  function hideNativePopover() {
+    if (typeof popup.hidePopover === 'function' && popup.matches(':popover-open')) popup.hidePopover()
+  }
   function close() {
     if (!open || options.inline) return
     open = false
-    if (typeof popup.hidePopover === 'function' && popup.matches(':popover-open')) popup.hidePopover()
+    hideNativePopover()
     popup.hidden = true
     input.setAttribute('aria-expanded', 'false')
   }
+  function readDraft() {
+    draftText = input.value
+    dirty = true
+    revision++
+    invalid(false)
+  }
   function commit() {
     flushResets()
-    if (!dirty || input.readOnly || input.disabled || destroyed || committing) return input.validity.valid
+    if (input.readOnly || input.disabled || destroyed || committing) return input.validity.valid
+    // A host or the browser may update the text without firing an input event.
+    if (input.value !== draftText) readDraft()
+    if (!dirty) return input.validity.valid
     committing = true
     try {
       const value = options.parse(draftText.trim(), widget.value)
@@ -209,13 +244,13 @@ function mountInput<Value>(host: HTMLElement, options: {
     }, listen)
   }
   input.addEventListener('click', show, listen)
-  input.addEventListener('input', () => { bindEventRoot(); draftText = input.value; dirty = true; revision++; invalid(false) }, listen)
+  input.addEventListener('input', () => { bindEventRoot(); readDraft() }, listen)
   element.addEventListener('focusin', bindEventRoot, listen)
   element.addEventListener('pointerdown', bindEventRoot, listen)
   input.addEventListener('blur', event => { if (!open && !element.contains(event.relatedTarget as Node | null)) commit() }, listen)
   input.addEventListener('keydown', event => {
     if (shouldIgnoreKey(event)) return
-    if (event.key === 'ArrowDown' || (event.key === 'Enter' && !dirty)) {
+    if (event.key === 'ArrowDown' || (event.key === 'Enter' && !dirty && input.value === draftText)) {
       event.preventDefault(); show(); widget.focus()
     } else if (event.key === 'Enter') {
       event.preventDefault(); if (commit()) close()
@@ -235,6 +270,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     const form = input.form
     if (!form || event.target !== form || destroyed) return
     const token = revision
+    const previousText = input.value
     const tree = element.getRootNode()
     // Native reset does not clear custom validity. Temporarily release our
     // validation error so a subsequent requestSubmit can reach its submit
@@ -243,6 +279,12 @@ function mountInput<Value>(host: HTMLElement, options: {
     const settle = () => {
       if (destroyed) return
       // DOM clears event.target after dispatch for events inside shadow trees.
+      // A silent edit after the native reset is newer than this queued task.
+      const expected = event.defaultPrevented ? previousText : input.defaultValue
+      if (revision === token && form === input.form && tree === element.getRootNode() && input.value !== expected) {
+        readDraft()
+        return
+      }
       if (event.defaultPrevented || form !== input.form || tree !== element.getRootNode() || revision !== token) {
         input.value = draftText
         invalid(invalidDraft)
@@ -315,6 +357,7 @@ function mountInput<Value>(host: HTMLElement, options: {
       destroyed = true; revision++
       for (const task of resetTasks.keys()) clearTimeout(task)
       resetTasks.clear()
+      releaseValueWatch?.()
       events.abort()
       releaseOutside?.()
       releaseOutside = undefined
