@@ -263,3 +263,46 @@ test('flushFormReset synchronizes direct FormData reads without settling a reset
     })
   } finally { await page.close() }
 })
+
+test('a canceled native popover opening leaves the editable field closed and retryable', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const field = createDatePickerInput(document.body, { view: 'time', value: '12:00' })
+      const panel = document.getElementById(field.input.getAttribute('aria-controls'))
+      const state = () => [field.input.getAttribute('aria-expanded'), panel.hidden, panel.matches(':popover-open')]
+      try {
+        panel.addEventListener('beforetoggle', event => event.preventDefault(), { once: true })
+        field.open()
+        const canceled = state()
+        field.open()
+        return [canceled, state()]
+      } finally { field.destroy() }
+    })
+    assert.deepEqual(result, [['false', true, false], ['true', false, true]])
+  } finally { await page.close() }
+})
+
+test('closing a native popover from the host synchronizes the input and allows reopening', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const field = createDatePickerInput(document.body, { view: 'time', value: '12:00' })
+      const panel = document.getElementById(field.input.getAttribute('aria-controls'))
+      try {
+        field.open()
+        const hidden = new Promise(resolve => panel.addEventListener('toggle', resolve, { once: true }))
+        panel.hidePopover()
+        await hidden
+        const closed = [field.input.getAttribute('aria-expanded'), panel.hidden]
+        field.open()
+        return [closed, panel.matches(':popover-open')]
+      } finally { field.destroy() }
+    })
+    assert.deepEqual(result, [['false', true], true])
+  } finally { await page.close() }
+})

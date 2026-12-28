@@ -168,6 +168,11 @@ function mountInput<Value>(host: HTMLElement, options: {
     popup.hidden = false
     try {
       popup.showPopover?.()
+      // A host can cancel beforetoggle without showPopover throwing.
+      if (typeof popup.showPopover === 'function' && !popup.matches(':popover-open')) {
+        close()
+        return
+      }
       input.setAttribute('aria-expanded', 'true')
       position()
     } catch (error) { close(); throw error }
@@ -196,6 +201,13 @@ function mountInput<Value>(host: HTMLElement, options: {
     } finally { committing = false }
   }
   const listen = { signal: events.signal }
+  if (!options.inline && typeof popup.showPopover === 'function') {
+    // A native close can also originate outside the binding. Check current
+    // state, since the browser can coalesce several toggles into one event.
+    popup.addEventListener('toggle', () => {
+      if (open && !popup.matches(':popover-open')) close()
+    }, listen)
+  }
   input.addEventListener('click', show, listen)
   input.addEventListener('input', () => { bindEventRoot(); draftText = input.value; dirty = true; revision++; invalid(false) }, listen)
   element.addEventListener('focusin', bindEventRoot, listen)
