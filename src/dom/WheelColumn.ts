@@ -412,9 +412,8 @@ export class WheelColumn {
     if (
       !this.#interactive
       || this.#destroyed
+      || event.defaultPrevented
       || event.ctrlKey
-      || !Number.isFinite(event.deltaY)
-      || event.deltaY === 0
     ) {
       return
     }

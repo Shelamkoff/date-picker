@@ -307,3 +307,23 @@ test('singleton looping columns do not consume scroll and hidden parts allocate 
   })
   assert.deepEqual(result, { consumed: false, hiddenTime: 0, hiddenPeriod: 0 })
 })
+
+test('a wheel event consumed by a host does not start a picker selection', async () => {
+  const result = await check(async () => {
+    const { DatePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const picker = new DatePicker(host, { value: new Date(2026, 5, 15), loop: false })
+    try {
+      picker.open()
+      const days = host.querySelector('.sdp-wheel[aria-label="Day"]')
+      const scroll = () => {
+        days.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }))
+        return days.classList.contains('is-settling')
+      }
+      host.addEventListener('wheel', event => event.preventDefault(), { capture: true, once: true })
+      return [scroll(), scroll()]
+    } finally { picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, [false, true])
+})
