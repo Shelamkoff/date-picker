@@ -89,3 +89,23 @@ test('stale unsubscribe handles cannot remove a new subscription for the same ca
     assert.equal(seen.length, 1, Controller.name)
   }
 })
+
+test('a new registration does not receive changes already queued for a prior registration', () => {
+  for (const Controller of [DatePickerController, CalendarSelectionController]) {
+    const picker = new Controller({}, localDate(2026, 0, 1))
+    const seen = []
+    const listener = event => seen.push(event.type)
+    let nested = false
+    const stop = picker.subscribe(listener)
+    picker.subscribe(() => {
+      if (nested) return
+      nested = true
+      picker.setValue(localDate(2026, 0, 3))
+      stop()
+      picker.subscribe(listener)
+      picker.setValue(localDate(2026, 0, 4))
+    })
+    picker.setValue(localDate(2026, 0, 2))
+    assert.deepEqual(seen, ['state', 'state'], Controller.name)
+  }
+})

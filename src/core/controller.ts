@@ -1,4 +1,4 @@
-import { NotificationQueue, subscribeListener } from './notification-queue.js'
+import { ListenerQueue } from './notification-queue.js'
 import { currentTimeZoneState } from './time-zone.js'
 import {
   clampDate,
@@ -140,11 +140,8 @@ export class DatePickerController {
   #value: Date | null
   #draft: Date
   #open = false
-  #listeners = new Map<DatePickerListener, () => void>()
-  readonly #notifications = new NotificationQueue<{ event: DatePickerEvent; snapshot: DatePickerSnapshot }>(pending => {
-    for (const listener of [...this.#listeners.keys()]) {
-      listener(cloneEvent(pending.event), cloneSnapshot(pending.snapshot))
-    }
+  readonly #notifications = new ListenerQueue<DatePickerListener, { event: DatePickerEvent; snapshot: DatePickerSnapshot }>((listener, pending) => {
+    listener(cloneEvent(pending.event), cloneSnapshot(pending.snapshot))
   })
   #readingNow = false
   #revision = 0
@@ -171,7 +168,7 @@ export class DatePickerController {
   }
 
   subscribe(listener: DatePickerListener): () => void {
-    return subscribeListener(this.#listeners, listener)
+    return this.#notifications.subscribe(listener)
   }
 
   get value(): Date | null {
@@ -340,7 +337,7 @@ export class DatePickerController {
   }
 
   #emit(event: DatePickerEvent): void {
-    if (this.#listeners.size === 0) return
+    if (this.#notifications.size === 0) return
     this.#notifications.publish({ event: cloneEvent(event), snapshot: this.snapshot })
   }
 

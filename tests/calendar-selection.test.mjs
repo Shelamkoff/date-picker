@@ -312,3 +312,27 @@ test('clearing a range rolls back its selection and preview when the visible mon
   assert.equal(picker.clear(), true)
   assert.deepEqual(events, ['clear'])
 })
+
+test('multiple selection snapshots all dates before disabledDate can change the input', () => {
+  const values = [date(2026, 4, 2), date(2026, 4, 4)]
+  const picker = new CalendarSelectionController({
+    mode: 'multiple',
+    disabledDate() {
+      values[1].setDate(20)
+      if (values.length === 2) values.push(date(2026, 4, 9))
+      return false
+    },
+  })
+  picker.setValue(values)
+  assert.deepEqual(picker.value.map(day), [[2026, 4, 2], [2026, 4, 4]])
+})
+
+test('range validation cannot change the pending end date through a caller reference', () => {
+  const end = date(2026, 4, 4)
+  const picker = new CalendarSelectionController({
+    mode: 'range',
+    disabledDate() { end.setDate(20); return false },
+  })
+  picker.setValue({ start: date(2026, 4, 2), end })
+  assert.deepEqual(day(picker.value.end), [2026, 4, 4])
+})

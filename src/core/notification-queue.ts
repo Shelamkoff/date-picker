@@ -49,11 +49,34 @@ function disposer(remove: (() => void) | undefined): () => void {
   }
 }
 
-export function subscribeListener<T>(listeners: Map<T, () => void>, listener: T): () => void {
-  if (typeof listener !== 'function') throw new TypeError('listener must be a function')
-  const existing = listeners.get(listener)
-  if (existing) return existing
-  const stop = disposer(() => { listeners.delete(listener) })
-  listeners.set(listener, stop)
-  return stop
+// Capture a registration cutoff when publishing. Queued notifications do not
+// retain removed listeners or leak into a later subscription of the same function.
+export class ListenerQueue<L, E> {
+  readonly #listeners = new Map<L, { stop: () => void; sequence: number }>()
+  readonly #queue: NotificationQueue<{ event: E; cutoff: number }>
+  #sequence = 0
+
+  constructor(deliver: (listener: L, event: E) => void) {
+    this.#queue = new NotificationQueue(({ event, cutoff }) => {
+      for (const [listener, registration] of [...this.#listeners]) {
+        if (registration.sequence > cutoff) break
+        deliver(listener, event)
+      }
+    })
+  }
+
+  get size(): number { return this.#listeners.size }
+
+  subscribe(listener: L): () => void {
+    if (typeof listener !== 'function') throw new TypeError('listener must be a function')
+    const existing = this.#listeners.get(listener)
+    if (existing) return existing.stop
+    const stop = disposer(() => { this.#listeners.delete(listener) })
+    this.#listeners.set(listener, { stop, sequence: ++this.#sequence })
+    return stop
+  }
+
+  publish(event: E): void {
+    this.#queue.publish({ event, cutoff: this.#sequence })
+  }
 }

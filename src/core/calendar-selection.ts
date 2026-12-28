@@ -1,4 +1,4 @@
-import { NotificationQueue, subscribeListener } from './notification-queue.js'
+import { ListenerQueue } from './notification-queue.js'
 import { currentTimeZoneState } from './time-zone.js'
 import { civilDayExists, cloneDate, dayInterval, daysInMonth, isValidDate } from './calendar.js'
 
@@ -204,11 +204,8 @@ export class CalendarSelectionController {
   #year: number
   #month: number
   #hoverDay: number | null = null
-  #listeners = new Map<CalendarSelectionListener, () => void>()
-  readonly #notifications = new NotificationQueue<CalendarSelectionEvent>(pending => {
-    for (const listener of [...this.#listeners.keys()]) {
-      listener(pending.type === 'change' ? { ...pending, value: cloneValue(pending.value) } : { ...pending })
-    }
+  readonly #notifications = new ListenerQueue<CalendarSelectionListener, CalendarSelectionEvent>((listener, pending) => {
+    listener(pending.type === 'change' ? { ...pending, value: cloneValue(pending.value) } : { ...pending })
   })
   #evaluating = false
   #validatedCivilRange: { zone: string; first: number; last: number } | null = null
@@ -242,11 +239,11 @@ export class CalendarSelectionController {
   }
 
   subscribe(listener: CalendarSelectionListener): () => void {
-    return subscribeListener(this.#listeners, listener)
+    return this.#notifications.subscribe(listener)
   }
 
   #emit(event: CalendarSelectionEvent): void {
-    if (this.#listeners.size === 0) return
+    if (this.#notifications.size === 0) return
     this.#notifications.publish(event)
   }
 
@@ -358,23 +355,26 @@ export class CalendarSelectionController {
   }
 
   #normalizeValue(value: CalendarSelectionValue): CalendarSelectionValue {
-    const normalize = (date: Date): Date => {
+    const ordinal = (date: Date): number => {
       if (!isValidDate(date)) throw new RangeError('Selection contains an invalid Date')
-      const normalized = this.#selectable(dayNumber(date))
+      return dayNumber(date)
+    }
+    const normalize = (day: number): Date => {
+      const normalized = this.#selectable(day)
       if (!normalized) throw new UnavailableSelectionError('Selection contains a disabled or out-of-bounds date')
       return normalized
     }
     if (this.mode === 'single') {
       if (value === null) return null
       if (!isValidDate(value)) throw new TypeError('Single selection requires Date or null')
-      return normalize(value)
+      return normalize(ordinal(value))
     }
     if (this.mode === 'multiple') {
       if (!Array.isArray(value)) throw new TypeError('Multiple selection requires an array of dates')
       const sorted = new Map<number, Date>()
-      for (const date of value as readonly Date[]) {
-        const normalized = normalize(date)
-        sorted.set(dayNumber(normalized), normalized)
+      // Read all civil days before a disabledDate callback can mutate the input.
+      for (const day of Array.from(value as readonly Date[], ordinal)) {
+        sorted.set(day, normalize(day))
       }
       if (this.#options.maxSelections !== null && sorted.size > this.#options.maxSelections) throw new UnavailableSelectionError('Too many selected dates')
       return [...sorted.entries()].sort((a, b) => a[0] - b[0]).map(([, date]) => date)
@@ -387,11 +387,13 @@ export class CalendarSelectionController {
       if (rawEnd !== null) throw new RangeError('Range end requires a start')
       return { start: null, end: null }
     }
-    const start = normalize(rawStart)
-    if (rawEnd === null) return { start, end: null }
-    const end = normalize(rawEnd)
-    if (!this.#rangeAllowed(dayNumber(start), dayNumber(end))) throw new UnavailableSelectionError('Invalid date range')
-    return dayNumber(start) <= dayNumber(end) ? { start, end } : { start: end, end: start }
+    const first = ordinal(rawStart)
+    const last = rawEnd === null ? null : ordinal(rawEnd)
+    const start = normalize(first)
+    if (last === null) return { start, end: null }
+    const end = normalize(last)
+    if (!this.#rangeAllowed(first, last)) throw new UnavailableSelectionError('Invalid date range')
+    return first <= last ? { start, end } : { start: end, end: start }
   }
 
   setValue(value: CalendarSelectionValue): void {
@@ -587,7 +589,7 @@ export class CalendarSelectionController {
     if (next === this.#hoverDay) return
     // Validate before notifying observers. The DOM widget stages its own
     // visible months and can clear a hidden preview without reading dates.
-    if (this.#listeners.size > 0) this.getMonth()
+    if (this.#notifications.size > 0) this.getMonth()
     this.#hoverDay = next
     this.#emit({ type: 'state', reason: 'hover' })
   }
