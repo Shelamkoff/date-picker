@@ -574,8 +574,7 @@ export class CalendarSelectionController {
     this.#assertMutationAllowed()
     const empty = emptyValue(this.mode)
     if (matches(this.#value, empty, this.mode)) return false
-    this.#value = empty
-    this.#hoverDay = null
+    this.#commitValue(empty, null)
     this.#emit({ type: 'change', reason: 'clear', value: cloneValue(empty) })
     return true
   }

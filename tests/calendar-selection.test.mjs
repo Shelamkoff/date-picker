@@ -286,3 +286,29 @@ test('navigation rolls back the visible month if disabledDate throws', () => {
   assert.equal(controller.navigate(1), true)
   assert.equal(controller.month, 11)
 })
+
+test('clearing a range rolls back its selection and preview when the visible month fails to render', () => {
+  let failing = false
+  const picker = new CalendarSelectionController({
+    mode: 'range', now: () => date(2026, 8, 1),
+    disabledDate(candidate) {
+      if (failing && candidate.getDate() === 20) throw new Error('unavailable calendar')
+      return false
+    },
+  })
+  picker.select(date(2026, 8, 6))
+  picker.hover(date(2026, 8, 9))
+  const before = picker.getMonth(), value = picker.value, events = []
+  picker.subscribe(event => {
+    events.push(event.reason)
+    picker.getMonth()
+  })
+  failing = true
+  assert.throws(() => picker.clear(), /unavailable calendar/)
+  failing = false
+  assert.deepEqual(picker.value, value)
+  assert.deepEqual(picker.getMonth(), before)
+  assert.deepEqual(events, [])
+  assert.equal(picker.clear(), true)
+  assert.deepEqual(events, ['clear'])
+})
