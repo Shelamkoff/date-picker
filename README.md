@@ -26,9 +26,14 @@ A dependency-free, framework-agnostic date and time picker written in TypeScript
 
 ## Installation
 
+The examples in this branch target **0.2.0**. Editable inputs, time and period pickers require 0.2.0 or later.
+If you use 0.1.0, follow the [0.1.0 documentation](https://www.npmjs.com/package/@shelamkoff/date-picker/v/0.1.0).
+
 ```bash
-npm install @shelamkoff/date-picker
+npm install @shelamkoff/date-picker@^0.2.0
 ```
+
+If that version is not available in your registry yet, run `npm ci` and `npm pack` in this checkout, then install the resulting `.tgz` in your project.
 
 ## DOM widget
 

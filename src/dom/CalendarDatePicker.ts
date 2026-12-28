@@ -1,3 +1,4 @@
+import { shouldIgnoreKey } from './keyboard.js'
 import { listenTreeEvent } from './tree-event.js'
 import {
   CalendarSelectionController,
@@ -725,7 +726,7 @@ export class CalendarDatePicker {
     })
   }
   #onGridKeydown = (event: KeyboardEvent): void => {
-    if (event.isComposing || event.defaultPrevented) return
+    if (shouldIgnoreKey(event)) return
     const button = this.#dayButton(event.target)
     if (!button) return
     const current = Number(button.dataset.dayOrdinal)
@@ -773,7 +774,7 @@ export class CalendarDatePicker {
     if (next !== null) this.#focusNearest(next, direction, searchDays)
   }
   #onRootKeydown = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || (!this.#period && !this.#open)) return
+    if (event.key !== 'Escape' || shouldIgnoreKey(event) || (!this.#period && !this.#open)) return
     event.stopPropagation()
     event.preventDefault()
     if (this.#period) {

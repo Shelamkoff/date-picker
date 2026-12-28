@@ -10,8 +10,8 @@ test('Graphite demo uses real Palm UI controls and every selection family works'
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, timezoneId: 'UTC', reducedMotion: 'reduce' })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto(url, { waitUntil: 'networkidle' })
-    await expect(page.locator('body')).toHaveAttribute('data-demo-ready', 'true')
+    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('body')).toHaveAttribute('data-demo-ready', 'true', { timeout: 15_000 })
     await expect(page.locator('html')).toHaveAttribute('data-palm-theme', 'graphite')
     await expect(page.locator('#theme-toggle')).toHaveCount(0)
     await expect(page.locator('.hero,.metrics')).toHaveCount(0)

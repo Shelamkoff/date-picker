@@ -28,7 +28,10 @@
       "types": "./dist/core.d.ts",
       "import": "./dist/core.js"
     },
-    "./style.css": "./src/style.css"
+    "./style.css": {
+      "types": "./src/style.d.ts",
+      "default": "./src/style.css"
+    }
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",

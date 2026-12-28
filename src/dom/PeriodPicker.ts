@@ -1,3 +1,4 @@
+import { shouldIgnoreKey } from './keyboard.js'
 import { createMonthFormatter, createNumberFormatter } from '../core/format.js'
 import { parsePeriodValue, type PeriodPrecision } from '../core/period.js'
 import { DatePicker, type DatePickerWidgetOptions } from './DatePicker.js'
@@ -119,7 +120,7 @@ export class PeriodPicker {
     this.#clear = this.#button('sdp-calendar__action sdp-period__clear', '', () => this.#commit(null, 'clear'))
     root.append(header, this.#grid, this.#clear)
     root.addEventListener('keydown', event => {
-      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || !this.backToMonths()) return
+      if (event.key !== 'Escape' || shouldIgnoreKey(event) || !this.backToMonths()) return
       event.preventDefault()
       event.stopPropagation()
     }, { signal: this.#events.signal })
@@ -290,7 +291,7 @@ export class PeriodPicker {
   }
 
   #onKey = (event: KeyboardEvent): void => {
-    if (event.isComposing || event.defaultPrevented) return
+    if (shouldIgnoreKey(event)) return
     const buttons = [...this.#grid.querySelectorAll<HTMLButtonElement>('button')]
     const index = buttons.indexOf(event.target as HTMLButtonElement)
     if (index < 0) return

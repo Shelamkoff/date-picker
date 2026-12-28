@@ -1,3 +1,4 @@
+import { shouldIgnoreKey } from './keyboard.js'
 import { listenTreeEvent } from './tree-event.js'
 import {
   DatePickerController,
@@ -743,7 +744,7 @@ export class DatePicker {
   #handleNowClick = (): void => this.selectNow()
 
   #handleKeydown = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || event.isComposing || this.#view.inline || event.key !== 'Escape' || !this.#controller.isOpen) return
+    if (shouldIgnoreKey(event) || this.#view.inline || event.key !== 'Escape' || !this.#controller.isOpen) return
     event.preventDefault()
     event.stopPropagation()
     this.close()

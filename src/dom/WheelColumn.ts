@@ -1,3 +1,4 @@
+import { shouldIgnoreKey } from './keyboard.js'
 import { WheelMotion } from './WheelMotion.js'
 
 export interface WheelItem {
@@ -527,7 +528,7 @@ export class WheelColumn {
   }
 
   #handleKeydown = (event: KeyboardEvent): void => {
-    if (!this.#interactive || this.#destroyed || event.isComposing || event.defaultPrevented) return
+    if (!this.#interactive || this.#destroyed || shouldIgnoreKey(event)) return
 
     if (event.key === 'Backspace' && this.#inputBuffer) {
       event.preventDefault()

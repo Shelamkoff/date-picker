@@ -37,6 +37,7 @@ const range: CalendarRange = { start: value, end: null }
 new CalendarSelectionController({ mode: 'range' }, range)
 `)
   await writeFile(resolve(consumer, 'dom.mts'), `
+import '@shelamkoff/date-picker/style.css'
 import { DatePicker, CalendarDatePicker, createDatePickerWidget, TimePicker, PeriodPicker, createPeriodPicker, createDatePickerInput } from '@shelamkoff/date-picker'
 const host = document.createElement('div')
 new DatePicker(host, { minuteStep: 5 }).update({ value: null })
@@ -67,7 +68,7 @@ new CalendarDatePicker(host, { mode: 'invalid' })
 `)
   const compiler = resolve(root, 'node_modules/typescript/bin/tsc')
   for (const [entry, lib] of [['core.mts', 'ES2022'], ['dom.mts', 'ES2022,DOM,DOM.Iterable']]) {
-    execFileSync(process.execPath, [compiler, '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', '--lib', lib, entry], {
+    execFileSync(process.execPath, [compiler, '--noEmit', '--strict', '--noUncheckedSideEffectImports', '--module', 'NodeNext', '--target', 'ES2022', '--lib', lib, entry], {
       cwd: consumer, stdio: 'inherit',
     })
   }
