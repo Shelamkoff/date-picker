@@ -1,4 +1,4 @@
-import { NotificationQueue } from './notification-queue.js'
+import { NotificationQueue, subscribeListener } from './notification-queue.js'
 import { currentTimeZoneState } from './time-zone.js'
 import { civilDayExists, cloneDate, dayInterval, daysInMonth, isValidDate } from './calendar.js'
 
@@ -204,9 +204,9 @@ export class CalendarSelectionController {
   #year: number
   #month: number
   #hoverDay: number | null = null
-  #listeners = new Set<CalendarSelectionListener>()
+  #listeners = new Map<CalendarSelectionListener, () => void>()
   readonly #notifications = new NotificationQueue<CalendarSelectionEvent>(pending => {
-    for (const listener of [...this.#listeners]) {
+    for (const listener of [...this.#listeners.keys()]) {
       listener(pending.type === 'change' ? { ...pending, value: cloneValue(pending.value) } : { ...pending })
     }
   })
@@ -242,9 +242,7 @@ export class CalendarSelectionController {
   }
 
   subscribe(listener: CalendarSelectionListener): () => void {
-    if (typeof listener !== 'function') throw new TypeError('listener must be a function')
-    this.#listeners.add(listener)
-    return () => { this.#listeners.delete(listener) }
+    return subscribeListener(this.#listeners, listener)
   }
 
   #emit(event: CalendarSelectionEvent): void {

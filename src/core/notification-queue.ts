@@ -39,3 +39,21 @@ export class NotificationQueue<T> {
     }
   }
 }
+
+// A disposer belongs to one registration. Detach it on removal so that a
+// retained handle neither owns the controller nor deletes a later registration.
+function disposer(remove: (() => void) | undefined): () => void {
+  return () => {
+    remove?.()
+    remove = undefined
+  }
+}
+
+export function subscribeListener<T>(listeners: Map<T, () => void>, listener: T): () => void {
+  if (typeof listener !== 'function') throw new TypeError('listener must be a function')
+  const existing = listeners.get(listener)
+  if (existing) return existing
+  const stop = disposer(() => { listeners.delete(listener) })
+  listeners.set(listener, stop)
+  return stop
+}

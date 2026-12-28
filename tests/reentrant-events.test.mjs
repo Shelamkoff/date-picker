@@ -70,3 +70,22 @@ test('wheel controller delivers a long nested change chain with consistent snaps
   assert.equal(triggered, count)
   assert.equal(picker.value.getDate(), 1)
 })
+
+test('stale unsubscribe handles cannot remove a new subscription for the same callback', () => {
+  for (const Controller of [DatePickerController, CalendarSelectionController]) {
+    const picker = new Controller({}, localDate(2026, 0, 1))
+    const seen = []
+    const listener = event => seen.push(event.type)
+    const stop = picker.subscribe(listener)
+    const duplicate = picker.subscribe(listener)
+    stop()
+    const current = picker.subscribe(listener)
+    stop()
+    duplicate()
+    picker.setValue(localDate(2026, 0, 2))
+    assert.equal(seen.length, 1, Controller.name)
+    current()
+    picker.setValue(localDate(2026, 0, 3))
+    assert.equal(seen.length, 1, Controller.name)
+  }
+})
