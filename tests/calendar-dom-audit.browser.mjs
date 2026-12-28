@@ -790,3 +790,75 @@ test('calendar mode stays immutable during a change callback and a valid nested 
     mode: 'single', day: 20,
   })
 })
+
+test('a failed second month keeps the prior preview in both the grid and the model', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const failure = new Error('November unavailable')
+    let failing = false, reported = false
+    const capture = event => {
+      if (event.error === failure) { reported = true; event.preventDefault() }
+    }
+    const picker = new CalendarDatePicker(host, {
+      inline: true, mode: 'range', months: 2, value: { start: new Date(2026, 9, 15), end: null },
+      disabledDate(date) {
+        if (failing && date.getMonth() === 10 && date.getDate() === 20) throw failure
+        return false
+      },
+    })
+    window.addEventListener('error', capture)
+    try {
+      const hover = day => host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, day)}"]`)
+        .dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      const read = () => ({
+        grid: [...host.querySelectorAll('.sdp-calendar__day.is-preview')].map(day => Number(day.textContent)),
+        model: picker.snapshot.days.filter(day => day.preview).map(day => day.day),
+      })
+      hover(16)
+      failing = true
+      hover(18)
+      failing = false
+      const retained = read()
+      hover(18)
+      return { reported, retained, recovered: read() }
+    }
+    finally { window.removeEventListener('error', capture); picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, {
+    reported: true,
+    retained: { grid: [15, 16], model: [15, 16] },
+    recovered: { grid: [15, 16, 17, 18], model: [15, 16, 17, 18] },
+  })
+})
+
+test('closing a range popup clears its preview without evaluating unavailable dates', async () => {
+  const result = await page.evaluate(async () => {
+    const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let failing = false
+    const picker = new CalendarDatePicker(host, {
+      mode: 'range', value: { start: new Date(2026, 9, 15), end: null },
+      disabledDate() {
+        if (failing) throw new Error('calendar unavailable')
+        return false
+      },
+    })
+    try {
+      picker.open()
+      await Promise.resolve()
+      host.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 10, 16)}"]`)
+        .dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      const preview = host.querySelectorAll('.sdp-calendar__day.is-preview').length
+      failing = true
+      picker.close()
+      failing = false
+      return { preview, open: picker.isOpen, expanded: host.querySelector('.sdp-datepicker__trigger').getAttribute('aria-expanded'),
+        pending: picker.snapshot.days.some(day => day.preview) }
+    }
+    finally { failing = false; picker.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { preview: 2, open: false, expanded: 'false', pending: false })
+})

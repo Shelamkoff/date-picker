@@ -427,7 +427,7 @@ export class CalendarDatePicker {
       this.#view = nextView
       if (nextView.disabled && this.#open) {
         this.#open = false
-        this.#hover(null)
+        this.#clearHover()
         this.#detachListeners()
         this.#popover.style.removeProperty('max-height')
       }
@@ -465,7 +465,7 @@ export class CalendarDatePicker {
     if (this.#destroyed || this.#view.inline || !this.#open) return
     this.#mutate(revision => {
       this.#open = false
-      this.#hover(null)
+      this.#clearHover()
       this.#detachListeners()
       this.#popover.style.removeProperty('max-height')
       this.#render(this.#lastRender ? { ...this.#lastRender, open: false, month: null } : undefined, revision)
@@ -666,21 +666,26 @@ export class CalendarDatePicker {
     }
     const ordinal = Number(button.dataset.dayOrdinal)
     const date = civilOrdinalToDate(ordinal)
-    if (date) { this.#hover(date); this.#refreshRangePreview() }
+    if (date) this.#refreshRangePreview(date)
   }
   #onGridPointerLeave = (): void => {
     if (!this.#model.isRangePending || !this.#hoverDate) return
-    this.#hover(null)
-    this.#refreshRangePreview()
+    this.#refreshRangePreview(null)
   }
   // Update only visual state while hovering. Replacing the DOM grid during
   // pointerover would discard the click target before pointerup.
-  #refreshRangePreview(): void {
-    const months = [this.#model.getMonth()]
-    if (this.#view.months === 2) months.push(this.#model.getMonth(1))
+  #refreshRangePreview(date: Date | null): void {
+    // Both visible months must be readable before committing a new preview.
+    const revision = this.#mutationRevision
+    const model = this.#selectionOptions.disabledDate || this.#selectionOptions.now ? this.#copyModel(false) : this.#model
+    model.hover(date)
+    const months = [model.getMonth()]
+    if (this.#view.months === 2 && model.canNavigate(1)) months.push(model.getMonth(1))
+    if (this.#destroyed || revision !== this.#mutationRevision) return
+    this.#model = model
     // A hovered cell can be reachable while the intervening range is not.
     // Remember only a preview the model accepted when staging later actions.
-    if (!months.some(month => month.days.some(day => day.preview))) this.#hoverDate = null
+    this.#hoverDate = date && months.some(month => month.days.some(day => day.preview)) ? cloneDate(date) : null
     for (const [index, month] of months.entries()) {
       const grid = index === 0 ? this.#grid : this.#nextGrid
       for (const day of month.days) {
@@ -700,8 +705,7 @@ export class CalendarDatePicker {
         sibling.tabIndex = sibling === button ? 0 : -1
       }
       if (!this.#view.readOnly && !this.#view.disabled && this.#model.isRangePending) {
-        this.#hover(civilOrdinalToDate(this.#focusedDay))
-        this.#refreshRangePreview()
+        this.#refreshRangePreview(civilOrdinalToDate(this.#focusedDay))
       }
     }
   }
@@ -721,8 +725,7 @@ export class CalendarDatePicker {
       const root = this.#grids.getRootNode() as Document | ShadowRoot
       const active = root.activeElement ?? this.#document.activeElement
       if (active && this.#grids.contains(active)) return
-      this.#hover(null)
-      this.#refreshRangePreview()
+      this.#refreshRangePreview(null)
     })
   }
   #onGridKeydown = (event: KeyboardEvent): void => {
@@ -881,9 +884,9 @@ export class CalendarDatePicker {
     }
   }
 
-  #hover(date: Date | null): void {
-    this.#model.hover(date)
-    this.#hoverDate = date ? cloneDate(date) : null
+  #clearHover(): void {
+    this.#model.hover(null)
+    this.#hoverDate = null
   }
 
   #hasRenderCallbacks(view = this.#view, options = this.#selectionOptions): boolean {
@@ -911,7 +914,7 @@ export class CalendarDatePicker {
     })
   }
 
-  #copyModel(): CalendarSelectionController {
+  #copyModel(retainHover = true): CalendarSelectionController {
     const { now, disabledDate } = this.#selectionOptions
     let copying = true
     // Reconstruct existing state without treating it as an options update.
@@ -923,7 +926,7 @@ export class CalendarDatePicker {
       disabledDate: disabledDate ? date => !copying && disabledDate(date) : null,
     }, this.#model.value)
     candidate.setMonth(this.#model.year, this.#model.month)
-    if (this.#hoverDate) candidate.hover(this.#hoverDate)
+    if (retainHover && this.#hoverDate) candidate.hover(this.#hoverDate)
     copying = false
     return candidate
   }
