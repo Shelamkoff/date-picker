@@ -69,7 +69,9 @@ export function formatSelectionText(value: CalendarSelectionValue, format: Exclu
 export function parseSelectionText(text: string, format: Exclude<DateFieldFormat, 'locale'>, mode: CalendarSelectionMode): CalendarSelectionValue | undefined {
   if (!text.trim()) return mode === 'range' ? { start: null, end: null } : mode === 'multiple' ? [] : null
   if (mode === 'single') return parseDateText(text, format)
-  const dates = text.split(/\s*(?:,|[–—]|\.\.|\s-\s)\s*/).map(part => parseDateText(part, format))
+  // parseDateText trims each part. Matching leading whitespace at every
+  // potential separator would rescan long runs of pasted spaces.
+  const dates = text.split(/,|[–—]|\.\.|\s-\s/).map(part => parseDateText(part, format))
   if (dates.some(date => date === undefined)) return
   const valid = dates as Date[]
   if (mode === 'multiple') return valid

@@ -77,3 +77,18 @@ test('date-only input bounds keep the final printable day regardless of the mini
   assert.equal(resolveDateTextBounds({ minDate }, true).minDate.getTime(), minDate.getTime())
   assert.equal(minDate.getHours(), 12)
 })
+
+test('pasted date lists with long whitespace do not stall the input parser', async () => {
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  // Bound the regression in a child process because parsing is synchronous.
+  const core = new URL('../dist/core/index.js', import.meta.url).href
+  await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import { parseSelectionText, formatDateText } from ${JSON.stringify(core)}
+    const padding = ' '.repeat(120_000)
+    const dates = parseSelectionText('2024-02-28, 2024-02-29' + padding, 'iso', 'multiple')
+    assert.deepEqual(dates.map(date => formatDateText(date, 'iso')), ['2024-02-28', '2024-02-29'])
+    assert.equal(parseSelectionText('2024-02-28' + padding + 'invalid', 'iso', 'range'), undefined)
+  `], { timeout: 5000 })
+})
