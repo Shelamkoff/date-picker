@@ -19,6 +19,53 @@ after(async () => {
   finally { await browser?.close() }
 })
 
+for (const mode of ['single', 'range']) {
+  test(`calendar ${mode} respects a capture-canceled day click`, async () => {
+    await page.evaluate(async mode => {
+      const { CalendarDatePicker } = await import('./dist/index.js')
+      const area = document.createElement('section')
+      area.id = 'calendar-day-cancellation'
+      const host = area.appendChild(document.createElement('div'))
+      document.body.prepend(area)
+      const start = new Date(2026, 6, 14)
+      const days = value => value instanceof Date ? [value.getDate()]
+        : value?.start ? [value.start.getDate(), ...(value.end ? [value.end.getDate()] : [])] : []
+      const changes = []
+      const picker = new CalendarDatePicker(host, {
+        inline: true, mode, value: mode === 'single' ? start : { start, end: null },
+        onChange: value => changes.push(days(value)),
+      })
+      const clicks = []
+      area.addEventListener('click', event => event.preventDefault(), { once: true, capture: true })
+      area.addEventListener('click', event => clicks.push({ trusted: event.isTrusted, canceled: event.defaultPrevented }))
+      window.calendarDayCancellation = {
+        read: () => ({
+          value: days(picker.value), changes, clicks,
+          destinationSelected: Array.from(host.querySelectorAll('[role="gridcell"]'))
+            .find(cell => cell.textContent === '16')?.getAttribute('aria-selected'),
+        }),
+        destroy: () => { picker.destroy(); area.remove() },
+      }
+    }, mode)
+    const read = () => page.evaluate(() => window.calendarDayCancellation.read())
+    const day = page.locator('#calendar-day-cancellation .sdp-calendar__day').filter({ hasText: /^16$/ })
+    try {
+      await day.click()
+      assert.deepEqual(await read(), {
+        value: [14], changes: [], clicks: [{ trusted: true, canceled: true }], destinationSelected: 'false',
+      })
+      await day.click()
+      const expected = mode === 'single' ? [16] : [14, 16]
+      assert.deepEqual(await read(), {
+        value: expected, changes: [expected], destinationSelected: 'true',
+        clicks: [{ trusted: true, canceled: true }, { trusted: true, canceled: false }],
+      })
+    } finally {
+      await page.evaluate(() => window.calendarDayCancellation.destroy())
+    }
+  })
+}
+
 for (const mode of ['single', 'range', 'multiple']) {
   test(`calendar ${mode} change event preserves the action value across a reentrant callback`, async () => {
     const result = await page.evaluate(async mode => {

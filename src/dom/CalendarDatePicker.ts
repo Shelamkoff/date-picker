@@ -638,7 +638,7 @@ export class CalendarDatePicker {
   #onTodayClick = (): void => this.selectToday()
 
   #onGridClick = (event: MouseEvent): void => {
-    if (this.#destroyed || this.#view.disabled || this.#view.readOnly) return
+    if (event.defaultPrevented || this.#destroyed || this.#view.disabled || this.#view.readOnly) return
     const button = this.#dayButton(event.target)
     if (!button || button.disabled) return
     const day = Number(button.dataset.dayOrdinal)
