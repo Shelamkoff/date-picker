@@ -445,3 +445,50 @@ test('Escape after a form reset keeps the native default and the reset notificat
     assert.deepEqual(result, ['12:00', '12:00', [['12:00', 'reset']]])
   } finally { await page.close() }
 })
+
+// A native reset's default action can change the DOM again before an earlier
+// canceled reset's delayed reconciliation. The earlier task must not treat a
+// later completed reset's text as a programmatic edit.
+test('consecutive native resets reconcile cancellation and completion in event order', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const cases = []
+      for (const canceled of [[true, false], [false, true], [false, false], [true, true]]) {
+        for (const settlement of ['flush', 'timer', 'submit']) {
+          const form = document.createElement('form')
+          document.body.append(form)
+          const changes = [], submissions = []
+          const field = createDatePickerInput(form, { view: 'time', name: 'time', value: '09:30',
+            onChange: (value, reason) => changes.push([value, reason]) })
+          form.addEventListener('submit', event => {
+            if (!event.defaultPrevented) submissions.push([field.value, new FormData(form).get('time')])
+            event.preventDefault()
+          })
+          try {
+            field.value = '11:00'
+            for (const cancel of canceled) {
+              if (cancel) form.addEventListener('reset', event => event.preventDefault(), { once: true })
+              form.reset()
+            }
+            if (settlement === 'flush') field.flushFormReset()
+            else if (settlement === 'timer') await new Promise(resolve => setTimeout(resolve, 30))
+            else form.requestSubmit()
+            cases.push({ canceled, settlement, value: field.value, text: field.input.value,
+              submitted: new FormData(form).get('time'), changes, submissions })
+          } finally { field.destroy(); form.remove() }
+        }
+      }
+      return cases
+    })
+    for (const { canceled, settlement, ...row } of result) {
+      const reset = canceled.includes(false)
+      const expected = reset ? '09:30' : '11:00'
+      assert.deepEqual(row, { value: expected, text: expected, submitted: expected,
+        changes: reset ? [[expected, 'reset']] : [], submissions: settlement === 'submit' ? [[expected, expected]] : [] },
+      `cancellation=${canceled} settlement=${settlement}`)
+    }
+  } finally { await page.close() }
+})

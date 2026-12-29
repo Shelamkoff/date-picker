@@ -273,6 +273,11 @@ function mountInput<Value>(host: HTMLElement, options: {
   const reset = (event: Event) => {
     const form = input.form
     if (!form || event.target !== form || destroyed) return
+    // Reconcile completed resets before the next native default action can
+    // replace their text. Otherwise a canceled reset can mistake a later
+    // reset's default value for a newer silent input edit.
+    flushResets()
+    if (destroyed || input.form !== form) return
     const token = revision
     const previousText = input.value
     const tree = element.getRootNode()
