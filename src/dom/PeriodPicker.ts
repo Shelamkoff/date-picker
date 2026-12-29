@@ -313,6 +313,7 @@ export class PeriodPicker {
   }
 
   #onSelect = (event: MouseEvent): void => {
+    if (event.defaultPrevented) return
     const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button')
     if (!button || button.disabled) return
     if (this.#yearPage !== null) {

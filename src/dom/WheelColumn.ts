@@ -477,7 +477,7 @@ export class WheelColumn {
   }
 
   #handleClick = (event: MouseEvent): void => {
-    if (!this.#interactive || this.#destroyed) return
+    if (!this.#interactive || this.#destroyed || event.defaultPrevented) return
     this.#clearInput()
     const option = findOptionFromEvent(event, this.element)
     if (!option) return
