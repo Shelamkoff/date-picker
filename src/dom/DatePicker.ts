@@ -114,7 +114,8 @@ const CORE_OPTION_KEYS = [
   'now',
 ] as const
 
-const WIDGET_OPTION_KEYS = [
+// Internal structural-field inventory shared by wheel adapters.
+export const WIDGET_OPTION_KEYS = [
   ...CORE_OPTION_KEYS,
   'value', 'inline', 'timeOnly', 'precision', 'visibleRows', 'locale', 'monthDisplay',
   'formatMonth', 'placeholder', 'clearable', 'disabled', 'loop', 'showNow', 'popoverAlign',
@@ -138,6 +139,10 @@ function captureOptions(options: DatePickerWidgetOptions & InternalWheelEvents):
   if (wheelChangeDetail in options) Object.assign(snapshot, { [wheelChangeDetail]: options[wheelChangeDetail] })
   return snapshot
 }
+
+// Adapters must resolve their own option getters after acquiring the wheel's
+// mutation revision, not before forwarding a potentially stale patch.
+export const updateWheelOptions = Symbol('updateWheelOptions')
 
 export class DatePicker {
   readonly host: HTMLElement
@@ -338,10 +343,14 @@ export class DatePicker {
   }
 
   update(options: Partial<DatePickerWidgetOptions>): void {
+    this[updateWheelOptions](() => options)
+  }
+
+  [updateWheelOptions](read: () => Partial<DatePickerWidgetOptions>): void {
     this.#assertAlive()
     const revision = ++this.#mutationRevision
     try {
-      const snapshot = captureOptions(options)
+      const snapshot = captureOptions(read())
       if (this.#destroyed || revision !== this.#mutationRevision) return
       this.#applyOptions(snapshot, revision)
     }

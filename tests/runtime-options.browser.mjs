@@ -260,3 +260,159 @@ test('TimePicker applies a callback supplied by a self-removing getter', async (
     assert.deepEqual(changes, [null])
   } finally { await page.close() }
 })
+
+test('TimePicker uses structural options for construction and updates just like plain fields', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { TimePicker } = await import('./dist/index.js')
+      const rows = []
+      for (const kind of ['construct', 'update']) {
+        for (const shape of ['plain', 'structural']) {
+          const reads = {}
+          const changes = []
+          const settings = { value: '10:15', minTime: '10:30', maxTime: '11:00', minuteStep: 30,
+            inline: true, pickerLabel: 'Working time',
+            formatValue(value) { 'use strict'; if (this !== undefined) throw new Error('unexpected formatter receiver'); return 'Custom ' + value },
+            onChange(value, reason) { 'use strict'; if (this !== undefined) throw new Error('unexpected callback receiver'); changes.push([value, reason]) } }
+          const prototype = {}
+          const config = shape === 'plain' ? settings : Object.create(prototype)
+          for (const [key, value] of Object.entries(settings)) {
+            Object.defineProperty(prototype, key, {
+              get() {
+                if (this !== config) throw new Error('unexpected getter receiver')
+                reads[key] = (reads[key] ?? 0) + 1
+                return value
+              },
+            })
+          }
+          const host = document.body.appendChild(document.createElement('div'))
+          const picker = kind === 'construct' ? new TimePicker(host, config) : new TimePicker(host, { value: '09:00', inline: true })
+          try {
+            if (kind === 'update') picker.update(config)
+            const read = () => ({
+              value: picker.value,
+              shown: picker.element.querySelector('.sdp-datepicker__value').textContent,
+              inline: picker.isOpen,
+              minutes: [...picker.element.querySelectorAll('[aria-label="Minutes"] [role="option"]')].map(option => Number(option.textContent)),
+            })
+            const initial = read()
+            picker.setValue('11:30')
+            const bounded = read()
+            picker.clear()
+            rows.push({ kind, shape, reads, initial, bounded, changes })
+          } finally { picker.destroy(); host.remove() }
+        }
+      }
+      return rows
+    })
+    for (const row of result) {
+      assert.deepEqual(row.initial, { value: '10:30', shown: 'Custom 10:30', inline: true, minutes: [30] }, row.kind + '/' + row.shape)
+      assert.deepEqual(row.bounded, { value: '11:00', shown: 'Custom 11:00', inline: true, minutes: [0] }, row.kind + '/' + row.shape)
+      assert.deepEqual(row.changes, [[null, 'clear']])
+      assert.deepEqual(row.reads, row.shape === 'plain' ? {} : {
+        value: 1, minTime: 1, maxTime: 1, minuteStep: 1, inline: 1, pickerLabel: 1, formatValue: 1, onChange: 1,
+      })
+    }
+  } finally { await page.close() }
+})
+
+
+test('TimePicker captures option getters inside the owning wheel mutation', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { TimePicker } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const picker = new TimePicker(host, { value: '10:00', inline: true })
+      const changes = []
+      let reads = 0
+      const patch = {
+        get value() {
+          reads++
+          picker.update({ value: '11:30', minTime: '11:30', maxTime: '12:00', minuteStep: 30,
+            formatValue: value => 'New ' + value, onChange: (value, reason) => changes.push([value, reason]) })
+          return '10:30'
+        },
+        minTime: '10:30', maxTime: '11:00', minuteStep: 15,
+        formatValue: value => 'Old ' + value,
+        onChange: () => changes.push('old'),
+      }
+      const state = () => ({
+        value: picker.value, shown: picker.element.querySelector('.sdp-datepicker__value').textContent,
+        minutes: [...picker.element.querySelectorAll('[aria-label="Minutes"] [role="option"]')].map(option => Number(option.textContent)),
+      })
+      try {
+        picker.update(patch)
+        const latest = state()
+        picker.update({})
+        const inherited = state()
+        picker.setValue('10:45')
+        const bounded = state()
+        picker.clear()
+        // Explicit undefined clears these adapter-owned constraints and callbacks;
+        // absent options above must continue to preserve them.
+        picker.update(Object.create({
+          minTime: undefined, maxTime: undefined, minuteStep: undefined,
+          formatValue: undefined, onChange: undefined,
+        }))
+        picker.setValue('10:45')
+        const released = state()
+        picker.clear()
+        return { reads, latest, inherited, bounded, released, changes }
+      } finally { picker.destroy(); host.remove() }
+    })
+    const constrained = { value: '11:30', shown: 'New 11:30', minutes: [30] }
+    assert.deepEqual(result, {
+      reads: 1, latest: constrained, inherited: constrained, bounded: constrained,
+      released: { value: '10:45', shown: '10:45', minutes: Array.from({ length: 60 }, (_, i) => i) },
+      changes: [[null, 'clear']],
+    })
+  } finally { await page.close() }
+})
+
+
+test('TimePicker option capture preserves nested mutations, failed validation and destruction', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { TimePicker } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const picker = new TimePicker(host, { value: '10:00', inline: true, minuteStep: 15 })
+      const state = () => ({
+        value: picker.value,
+        minutes: [...picker.element.querySelectorAll('[aria-label="Minutes"] [role="option"]')].map(option => Number(option.textContent)),
+      })
+      let rejected = false
+      picker.update({
+        value: '10:30',
+        get minuteStep() {
+          try { picker.update({ minTime: 'invalid' }) } catch (error) { rejected = error instanceof RangeError }
+          return 30
+        },
+      })
+      const afterFailure = state()
+      picker.update({
+        get value() { picker.setValue('11:30'); return '10:30' },
+        minTime: '10:00', maxTime: '10:30',
+      })
+      const afterReplacement = state()
+      let destroyError = null
+      try {
+        picker.update({ get value() { picker.destroy(); return '10:00' } })
+      } catch (error) { destroyError = error.message }
+      const children = host.children.length
+      picker.destroy(); host.remove()
+      return { rejected, afterFailure, afterReplacement, destroyError, children }
+    })
+    assert.deepEqual(result, {
+      rejected: true,
+      afterFailure: { value: '10:30', minutes: [0, 30] },
+      afterReplacement: { value: '11:30', minutes: [0, 30] },
+      destroyError: null, children: 0,
+    })
+  } finally { await page.close() }
+})
