@@ -36,6 +36,7 @@ export class WheelColumn {
   readonly element: HTMLDivElement
 
   #items: readonly WheelItem[] = []
+  #locale = 'en-US'
   #document: Document
   #value = 0
   #loop: boolean
@@ -143,7 +144,8 @@ export class WheelColumn {
 
   #spacerHeight(): number { return ((this.#visibleItems - 1) / 2) * this.#itemHeight }
 
-  setItems(items: readonly WheelItem[], value: number): void {
+  setItems(items: readonly WheelItem[], value: number, locale = this.#locale): void {
+    this.#locale = locale
     this.#clearInput()
     const sameItems = wheelItemsEqual(this.#items, items)
     const valueChanged = this.#value !== value
@@ -614,7 +616,7 @@ export class WheelColumn {
       : [character]
 
     for (const attempt of attempts) {
-      const match = findWheelInputMatch(this.#items, attempt, this.#activeSourceIndex())
+      const match = findWheelInputMatch(this.#items, attempt, this.#activeSourceIndex(), this.#locale)
       if (!match) continue
       this.#inputBuffer = attempt
       this.#showInputPreview(match.index)
@@ -629,7 +631,7 @@ export class WheelColumn {
   }
 
   #setInput(input: string): void {
-    const match = findWheelInputMatch(this.#items, input, this.#activeSourceIndex())
+    const match = findWheelInputMatch(this.#items, input, this.#activeSourceIndex(), this.#locale)
     if (!match) {
       this.#clearInput()
       this.recenter()
@@ -733,15 +735,16 @@ function findWheelInputMatch(
   items: readonly WheelItem[],
   input: string,
   currentIndex: number,
+  locale: string,
 ): WheelInputMatch | null {
-  const query = normalizeWheelInput(input)
+  const query = normalizeWheelInput(input, locale)
   if (!query) return null
 
   const matches: number[] = []
   const exact: number[] = []
   items.forEach((item, index) => {
     if (item.disabled) return
-    const tokens = wheelInputTokens(item)
+    const tokens = wheelInputTokens(item, locale)
     if (!tokens.some(token => token.startsWith(query))) return
     matches.push(index)
     if (tokens.includes(query)) exact.push(index)
@@ -752,19 +755,22 @@ function findWheelInputMatch(
   return { index: preferred, unique: matches.length === 1 }
 }
 
-function wheelInputTokens(item: WheelItem): readonly string[] {
+function wheelInputTokens(item: WheelItem, locale: string): readonly string[] {
   return [...new Set([
-    normalizeWheelInput(String(item.value)),
-    normalizeWheelInput(item.label),
-    ...(item.numericLabel ? [normalizeWheelInput(item.numericLabel)] : []),
+    normalizeWheelInput(String(item.value), locale),
+    normalizeWheelInput(item.label, locale),
+    ...(item.numericLabel ? [normalizeWheelInput(item.numericLabel, locale)] : []),
   ].filter(Boolean))]
 }
 
-function normalizeWheelInput(value: string): string {
+function normalizeWheelInput(value: string, locale: string): string {
+  // Case follows the locale used to generate the wheel's labels, not the
+  // browser's default locale. Fold case before discarding marks so Turkish
+  // dotted I (I + combining dot after NFKD) stays distinct from dotless I.
   return value
     .normalize('NFKD')
+    .toLocaleLowerCase(locale)
     .replace(/\p{M}/gu, '')
-    .toLocaleLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '')
 }
 

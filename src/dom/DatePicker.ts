@@ -653,11 +653,11 @@ export class DatePicker {
 
     if (snapshot && items) {
       this.#monthWheel.element.style.width = monthWheelWidth(this.#view)
-      this.#dayWheel.setItems(items.day, snapshot.parts.day)
-      this.#monthWheel.setItems(items.month, snapshot.parts.month)
-      this.#yearWheel.setItems(items.year, snapshot.parts.year)
-      this.#hourWheel.setItems(items.hour, snapshot.parts.hour)
-      this.#minuteWheel.setItems(items.minute, snapshot.parts.minute)
+      this.#dayWheel.setItems(items.day, snapshot.parts.day, this.#view.locale)
+      this.#monthWheel.setItems(items.month, snapshot.parts.month, this.#view.locale)
+      this.#yearWheel.setItems(items.year, snapshot.parts.year, this.#view.locale)
+      this.#hourWheel.setItems(items.hour, snapshot.parts.hour, this.#view.locale)
+      this.#minuteWheel.setItems(items.minute, snapshot.parts.minute, this.#view.locale)
 
       const showTime = snapshot.options.enableTime
       this.#timeSeparator.hidden = !showTime || this.#view.timeOnly
