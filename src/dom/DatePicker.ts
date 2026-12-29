@@ -114,6 +114,31 @@ const CORE_OPTION_KEYS = [
   'now',
 ] as const
 
+const WIDGET_OPTION_KEYS = [
+  ...CORE_OPTION_KEYS,
+  'value', 'inline', 'timeOnly', 'precision', 'visibleRows', 'locale', 'monthDisplay',
+  'formatMonth', 'placeholder', 'clearable', 'disabled', 'loop', 'showNow', 'popoverAlign',
+  'nowLabel', 'clearLabel', 'pickerLabel', 'dayLabel', 'monthLabel', 'yearLabel', 'hourLabel',
+  'minuteLabel', 'invalid', 'triggerId', 'ariaLabel', 'ariaLabelledby', 'ariaDescribedby',
+  'formatValue', 'onChange',
+] as const satisfies readonly (keyof DatePickerWidgetOptions)[]
+
+// The prepared render and the live controller must consume the same patch.
+// Capture structural fields once, cloning dates before a later accessor
+// or formatter can change the caller's Date objects.
+function captureOptions(options: DatePickerWidgetOptions & InternalWheelEvents): DatePickerWidgetOptions & InternalWheelEvents {
+  const snapshot: DatePickerWidgetOptions & InternalWheelEvents = {}
+  for (const key of WIDGET_OPTION_KEYS) {
+    if (!(key in options)) continue
+    const value = options[key]
+    Object.assign(snapshot, {
+      [key]: (key === 'value' || key === 'minDate' || key === 'maxDate') && isValidDate(value) ? cloneDate(value) : value,
+    })
+  }
+  if (wheelChangeDetail in options) Object.assign(snapshot, { [wheelChangeDetail]: options[wheelChangeDetail] })
+  return snapshot
+}
+
 export class DatePicker {
   readonly host: HTMLElement
   readonly element: HTMLDivElement
@@ -154,6 +179,7 @@ export class DatePicker {
     const ownerDocument = host.ownerDocument ?? globalThis.document
     if (!ownerDocument) throw new TypeError('DatePicker host must belong to a DOM Document')
 
+    options = captureOptions(options)
     this.host = host
     this.#document = ownerDocument
     this.#eventMapper = (options as DatePickerWidgetOptions & InternalWheelEvents)[wheelChangeDetail]
@@ -315,7 +341,9 @@ export class DatePicker {
     this.#assertAlive()
     const revision = ++this.#mutationRevision
     try {
-      this.#applyOptions(options, revision)
+      const snapshot = captureOptions(options)
+      if (this.#destroyed || revision !== this.#mutationRevision) return
+      this.#applyOptions(snapshot, revision)
     }
     catch (error) {
       if (!this.#destroyed && revision === this.#mutationRevision) this.#mutationRevision -= 1

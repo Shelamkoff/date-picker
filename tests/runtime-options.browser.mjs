@@ -54,6 +54,137 @@ test('unsupported runtime configurations fail before mounting or mutating a pick
   } finally { await page.close() }
 })
 
+test('DatePicker uses one captured value and bounds for both model and rendered wheels', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { DatePicker } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const date = day => new Date(2026, 5, day)
+      const make = () => new DatePicker(host, { value: date(15), inline: true, formatValue: value => String(value.getDate()) })
+      const state = picker => ({
+        value: picker.value.getDate(),
+        shown: Number(picker.element.querySelector('.sdp-datepicker__value').textContent),
+        selected: Number(picker.element.querySelector('.sdp-wheel[aria-label="Day"] [aria-selected="true"]').textContent),
+        minimum: picker.snapshot.options.minDate?.getDate() ?? null,
+        maximum: picker.snapshot.options.maxDate?.getDate() ?? null,
+        modelDays: picker.snapshot.columns.days,
+        wheelDays: [...picker.element.querySelectorAll('.sdp-wheel[aria-label="Day"] [role="option"]')].map(option => Number(option.textContent)),
+      })
+      const picker = make()
+      let valueReads = 0, minReads = 0, maxReads = 0
+      picker.update({ get value() { return date(15 + ++valueReads) } })
+      const value = state(picker)
+      picker.setValue(date(15))
+      picker.update({
+        get minDate() { return date(15 + ++minReads) },
+        get maxDate() { return date(25 - ++maxReads) },
+      })
+      const bounds = state(picker)
+      picker.destroy()
+      // The same ordinary object produces the same public and rendered state.
+      const control = make()
+      control.update({ value: date(16), minDate: date(16), maxDate: date(24) })
+      const plain = state(control)
+      control.destroy(); host.remove()
+      return { value, bounds, plain, reads: [valueReads, minReads, maxReads] }
+    })
+    const boundedDays = Array.from({ length: 9 }, (_, i) => 16 + i)
+    const allDays = Array.from({ length: 30 }, (_, i) => i + 1)
+    assert.deepEqual(result, {
+      value: { value: 16, shown: 16, selected: 16, minimum: null, maximum: null, modelDays: allDays, wheelDays: allDays },
+      bounds: { value: 16, shown: 16, selected: 16, minimum: 16, maximum: 24, modelDays: boundedDays, wheelDays: boundedDays },
+      plain: { value: 16, shown: 16, selected: 16, minimum: 16, maximum: 24, modelDays: boundedDays, wheelDays: boundedDays },
+      reads: [1, 1, 1],
+    })
+  } finally { await page.close() }
+})
+
+test('DatePicker snapshots structural formatters, callbacks and dates without replaying accessors', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { DatePicker } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const date = day => new Date(2026, 5, day)
+      const reads = { constructor: 0, formatter: 0, month: 0, handler: 0, minimum: 0, maximum: 0 }
+      const changes = []
+      const picker = new DatePicker(host, {
+        value: date(17), inline: true,
+        get formatValue() {
+          const index = ++reads.constructor
+          return value => `initial${index}:${value.getDate()}`
+        },
+      })
+      const initial = picker.element.querySelector('.sdp-datepicker__value').textContent
+      const min = date(16), requested = date(18)
+      const patch = {
+        get minDate() { reads.minimum++; return min },
+        get maxDate() { reads.maximum++; min.setDate(25); return date(24) },
+        value: requested,
+        get formatValue() {
+          reads.formatter++; delete this.formatValue; requested.setDate(30)
+          return value => `updated:${value.getDate()}`
+        },
+        get formatMonth() {
+          reads.month++; delete this.formatMonth
+          return month => `M${month}`
+        },
+        get onChange() {
+          reads.handler++; delete this.onChange
+          return (value, reason) => changes.push([value, reason])
+        },
+      }
+      let error = null
+      try { picker.update(patch) } catch (failure) { error = failure.name }
+      const after = {
+        value: picker.value?.getDate(), shown: picker.element.querySelector('.sdp-datepicker__value').textContent,
+        minimum: picker.snapshot.options.minDate?.getDate(), maximum: picker.snapshot.options.maxDate?.getDate(),
+        month: picker.element.querySelector('.sdp-wheel[aria-label="Month"] [aria-selected="true"]').textContent,
+      }
+      picker.clear(); picker.destroy(); host.remove()
+      return { reads, initial, after, changes, error }
+    })
+    assert.deepEqual(result, {
+      reads: { constructor: 1, formatter: 1, month: 1, handler: 1, minimum: 1, maximum: 1 },
+      initial: 'initial1:17',
+      after: { value: 18, shown: 'updated:18', minimum: 16, maximum: 24, month: 'M6' },
+      changes: [[null, 'clear']], error: null,
+    })
+  } finally { await page.close() }
+})
+
+test('a newer DatePicker update from an option getter supersedes the older patch', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { DatePicker } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const date = day => new Date(2026, 5, day)
+      const picker = new DatePicker(host, { value: date(15), inline: true, formatValue: value => String(value.getDate()) })
+      let reads = 0
+      picker.update({
+        get value() {
+          if (++reads === 1) picker.update({ value: date(21), minDate: date(20) })
+          return date(16)
+        },
+        minDate: date(16),
+      })
+      const result = {
+        reads, value: picker.value.getDate(), shown: Number(picker.element.querySelector('.sdp-datepicker__value').textContent),
+        selected: Number(picker.element.querySelector('.sdp-wheel[aria-label="Day"] [aria-selected="true"]').textContent),
+        minimum: picker.snapshot.options.minDate.getDate(),
+      }
+      picker.destroy(); host.remove()
+      return result
+    })
+    assert.deepEqual(result, { reads: 1, value: 21, shown: 21, selected: 21, minimum: 20 })
+  } finally { await page.close() }
+})
+
 test('TimePicker updates use the same callbacks they validated, reading each getter once', async () => {
   const page = await browser.newPage()
   try {
