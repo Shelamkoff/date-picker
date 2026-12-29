@@ -372,7 +372,7 @@ function lastExactMinuteOfDay(year: number, month: number, day: number): Date | 
     const hour = Math.floor(minuteOfDay / 60)
     const minute = minuteOfDay % 60
     const occurrences = exactLocalDateTimes(year, month, day, hour, minute)
-    const last = occurrences.at(-1)
+    const last = occurrences[occurrences.length - 1]
     if (last) return cloneDate(last)
   }
   return null

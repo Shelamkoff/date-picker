@@ -10,14 +10,14 @@ export interface TimePickerOptions extends Omit<DatePickerWidgetOptions,
   readonly onChange?: ((value: string | null, reason: DatePickerChangeReason) => void) | null
 }
 
-function validateCallbacks(options: TimePickerOptions): void {
-  if (options.formatValue != null && typeof options.formatValue !== 'function') throw new TypeError('formatValue must be a function or null')
-  if (options.onChange != null && typeof options.onChange !== 'function') throw new TypeError('onChange must be a function or null')
+function validateCallbacks(formatValue: TimePickerOptions['formatValue'], onChange: TimePickerOptions['onChange']): void {
+  if (formatValue != null && typeof formatValue !== 'function') throw new TypeError('formatValue must be a function or null')
+  if (onChange != null && typeof onChange !== 'function') throw new TypeError('onChange must be a function or null')
 }
 
 function widgetOptions(options: TimePickerOptions): DatePickerWidgetOptions & InternalWheelEvents {
-  validateCallbacks(options)
   const { value: _value, minTime: _minTime, maxTime: _maxTime, formatValue, onChange, ...view } = options
+  validateCallbacks(formatValue, onChange)
   return {
     placeholder: 'Select time', pickerLabel: 'Time picker', clearLabel: 'Clear time', ...view,
     ...timePickerDateOptions(options), timeOnly: true,
@@ -42,22 +42,24 @@ export class TimePicker {
   setValue(value: string | null): void { this.#widget.setValue(value === null ? null : timeToDate(value)) }
 
   update(options: Partial<TimePickerOptions>): void {
-    validateCallbacks(options)
     // DatePicker owns the effective settings and its mutation revision.
     // Forward only the requested patch; storing a second configuration would
     // let caller mutations or a superseded reentrant update restore old bounds.
+    // A getter can remove its own property while returning a valid setting.
+    const keys = new Set(Object.getOwnPropertyNames(options))
     const { value, minTime, maxTime, now, minuteStep, formatValue, onChange, ...view } = options
+    validateCallbacks(formatValue, onChange)
     const converted = timePickerDateOptions({
       ...(now !== undefined ? { now } : {}),
     })
     this.#widget.update({
       ...view,
-      ...(Object.hasOwn(options, 'minTime') ? { minDate: timeToDate(minTime ?? '00:00') } : {}),
-      ...(Object.hasOwn(options, 'maxTime') ? { maxDate: timeToDate(maxTime ?? '23:59') } : {}),
-      ...(Object.hasOwn(options, 'minuteStep') ? { minuteStep: minuteStep ?? 1 } : {}),
-      ...(Object.hasOwn(options, 'now') ? { now: converted.now } : {}),
-      ...(Object.hasOwn(options, 'formatValue') ? { formatValue: (date: Date) => formatValue?.(formatTimeValue(date)) ?? formatTimeValue(date) } : {}),
-      ...(Object.hasOwn(options, 'onChange') ? { onChange: (date: Date | null, reason: DatePickerChangeReason) => onChange?.(date ? formatTimeValue(date) : null, reason) } : {}),
+      ...(keys.has('minTime') ? { minDate: timeToDate(minTime ?? '00:00') } : {}),
+      ...(keys.has('maxTime') ? { maxDate: timeToDate(maxTime ?? '23:59') } : {}),
+      ...(keys.has('minuteStep') ? { minuteStep: minuteStep ?? 1 } : {}),
+      ...(keys.has('now') ? { now: converted.now } : {}),
+      ...(keys.has('formatValue') ? { formatValue: (date: Date) => formatValue?.(formatTimeValue(date)) ?? formatTimeValue(date) } : {}),
+      ...(keys.has('onChange') ? { onChange: (date: Date | null, reason: DatePickerChangeReason) => onChange?.(date ? formatTimeValue(date) : null, reason) } : {}),
       ...(value !== undefined ? { value: value === null ? null : timeToDate(value) } : {}),
     })
   }

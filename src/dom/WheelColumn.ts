@@ -513,7 +513,7 @@ export class WheelColumn {
     if (!enabled.length) return
     const currentPosition = enabled.indexOf(this.#activeSourceIndex())
     if (currentPosition < 0) {
-      const fallback = step < 0 && this.#loop ? enabled.at(-1) : enabled.at(0)
+      const fallback = step < 0 && this.#loop ? enabled[enabled.length - 1] : enabled[0]
       if (fallback !== undefined) this.#chooseSourceIndex(fallback)
       return
     }
@@ -579,13 +579,14 @@ export class WheelColumn {
       case 'PageDown': event.preventDefault(); this.#move(pageStep); break
       case 'Home': {
         event.preventDefault()
-        const index = this.#enabledSourceIndexes().at(0)
+        const index = this.#enabledSourceIndexes()[0]
         if (index !== undefined) this.#chooseSourceIndex(index)
         break
       }
       case 'End': {
         event.preventDefault()
-        const index = this.#enabledSourceIndexes().at(-1)
+        const enabled = this.#enabledSourceIndexes()
+        const index = enabled[enabled.length - 1]
         if (index !== undefined) this.#chooseSourceIndex(index)
         break
       }
