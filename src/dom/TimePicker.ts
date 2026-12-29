@@ -30,7 +30,8 @@ function widgetOptions(options: TimePickerOptions): DatePickerWidgetOptions & In
 export class TimePicker {
   readonly #widget: DatePicker
   constructor(host: HTMLElement, options: TimePickerOptions = {}) {
-    this.#widget = new DatePicker(host, { ...widgetOptions({ ...options }), value: options.value == null ? null : timeToDate(options.value) })
+    const { value, ...settings } = options
+    this.#widget = new DatePicker(host, { ...widgetOptions(settings), value: value == null ? null : timeToDate(value) })
   }
 
   get element(): HTMLDivElement { return this.#widget.element }

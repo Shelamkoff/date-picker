@@ -175,3 +175,18 @@ test('time updates preserve captured constraints and the latest reentrant config
   assert.deepEqual(result,{mutation:'10:00',afterNested:'12:00',afterLater:'12:00',clearedBound:'10:30',input:{value:'09:30',text:'09:31',valid:false}})
  }finally{await page.close()}
 })
+
+test('time construction uses the first value supplied by an option accessor', async () => {
+  const result = await page.evaluate(async () => {
+    const { TimePicker } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    let reads = 0
+    const time = new TimePicker(host, {
+      inline: true,
+      get value() { return ++reads === 1 ? '09:30' : '12:00' },
+    })
+    try { return { value: time.value, reads } } finally { time.destroy(); host.remove() }
+  })
+  assert.deepEqual(result, { value: '09:30', reads: 1 })
+})
