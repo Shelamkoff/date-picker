@@ -707,3 +707,111 @@ test('calendar reset rejection preserves a newer value and propagates an unrelat
       replaced: [17, '2026-06-17', '2026-06-17', []], sameError: true })
   } finally { await page.close() }
 })
+
+test('native form submission excludes effectively disabled picker drafts without blocking or committing them', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    const fixture = new URL('disabled-form-fixture.html', url).href
+    await page.route(fixture, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
+    await page.goto(fixture)
+    const rows = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const date = day => new Date(2026, 1, day)
+      const cases = [
+        { view: 'wheel', value: date(1), initial: '2026-02-01', next: '2026-02-02', later: '2026-02-03' },
+        { view: 'calendar', value: date(1), initial: '2026-02-01', next: '2026-02-02', later: '2026-02-03' },
+        { view: 'time', value: '09:30', initial: '09:30', next: '09:45', later: '10:00' },
+        { view: 'period', value: '2026-02', initial: '2026-02', next: '2026-03', later: '2026-04' },
+      ]
+      const rows = []
+      for (const tree of ['light', 'closed']) for (const mode of ['input', 'fieldset', 'legend']) {
+        for (const item of mode === 'legend' ? cases.filter(item => item.view === 'time') : cases) {
+          const host = document.createElement('div')
+          document.body.append(host)
+          const root = tree === 'closed' ? host.attachShadow({ mode: 'closed' }) : host
+          const form = document.createElement('form')
+          const fieldset = document.createElement('fieldset')
+          const marker = document.createElement('input')
+          marker.name = 'marker'; marker.defaultValue = 'present'
+          form.append(marker, fieldset); root.append(form)
+          const mount = mode === 'legend' ? fieldset.appendChild(document.createElement('legend')) : fieldset
+          const changes = [], submissions = []
+          const asText = value => value instanceof Date ? value.toISOString().slice(0, 10) : value
+          const field = createDatePickerInput(mount, { view: item.view, format: 'iso', name: 'pick', value: item.value,
+            onChange: (value, reason) => changes.push([asText(value), reason]) })
+          const edit = text => { field.input.value = text; field.input.dispatchEvent(new Event('input', { bubbles: true })) }
+          const disable = flag => { if (mode === 'input') field.input.disabled = flag; else fieldset.disabled = flag }
+          form.addEventListener('submit', event => {
+            if (!event.defaultPrevented) {
+              const data = new FormData(form)
+              submissions.push([asText(field.value), data.get('pick'), data.get('marker')])
+            }
+            event.preventDefault()
+          })
+          const read = () => ({ value: asText(field.value), text: field.input.value, valid: field.input.validity.valid,
+            disabled: field.input.matches(':disabled'), willValidate: field.input.willValidate,
+            formValue: new FormData(form).get('pick'), changes: [...changes] })
+          try {
+            if (mode === 'legend') {
+              disable(true); edit(item.next); form.requestSubmit()
+              rows.push({ tree, mode, view: item.view, initial: item.initial, next: item.next, exception: read(), submissions })
+              continue
+            }
+            edit('invalid'); form.requestSubmit()
+            const rejected = read()
+            disable(true); form.requestSubmit()
+            const disabledInvalid = read()
+            disable(false); form.requestSubmit()
+            const enabledInvalid = read()
+            edit(item.next); form.requestSubmit()
+            const enabledValid = read()
+            edit(item.later); disable(true); form.requestSubmit()
+            const disabledValid = read()
+            disable(false); form.requestSubmit()
+            const final = read()
+            disable(true); form.reset(); form.requestSubmit()
+            const disabledReset = read()
+            disable(false); form.requestSubmit()
+            rows.push({ tree, mode, view: item.view, initial: item.initial, next: item.next, later: item.later,
+              rejected, disabledInvalid, enabledInvalid, enabledValid, disabledValid, final, disabledReset, afterReset: read(), submissions })
+          } finally { field.destroy(); host.remove() }
+        }
+      }
+      return rows
+    })
+    assert.equal(rows.length, 18)
+    const failures = []
+    for (const row of rows) {
+      try {
+        const label = `${row.tree}/${row.mode}/${row.view}`
+        const { initial, next, later } = row
+        const nextChange = [[next, 'input']]
+        if (row.mode === 'legend') {
+          assert.deepEqual(row.exception, { value: next, text: next, valid: true, disabled: false,
+            willValidate: true, formValue: next, changes: nextChange }, label)
+          assert.deepEqual(row.submissions, [[next, next, 'present']], label)
+          continue
+        }
+        const rejected = { value: initial, text: 'invalid', valid: false, disabled: false,
+          willValidate: true, formValue: 'invalid', changes: [] }
+        assert.deepEqual(row.rejected, rejected, label)
+        assert.deepEqual(row.disabledInvalid, { ...rejected, disabled: true, willValidate: false, formValue: null }, label)
+        assert.deepEqual(row.enabledInvalid, rejected, label)
+        assert.deepEqual(row.enabledValid, { value: next, text: next, valid: true, disabled: false,
+          willValidate: true, formValue: next, changes: nextChange }, label)
+        assert.deepEqual(row.disabledValid, { value: next, text: later, valid: true, disabled: true,
+          willValidate: false, formValue: null, changes: nextChange }, label)
+        assert.deepEqual(row.final, { value: later, text: later, valid: true, disabled: false,
+          willValidate: true, formValue: later, changes: [...nextChange, [later, 'input']] }, label)
+        const resetChanges = [...nextChange, [later, 'input'], [initial, 'reset']]
+        assert.deepEqual(row.disabledReset, { value: initial, text: initial, valid: true, disabled: true,
+          willValidate: false, formValue: null, changes: resetChanges }, label)
+        assert.deepEqual(row.afterReset, { value: initial, text: initial, valid: true, disabled: false,
+          willValidate: true, formValue: initial, changes: resetChanges }, label)
+        assert.deepEqual(row.submissions, [[initial, null, 'present'], [next, next, 'present'],
+          [next, null, 'present'], [later, later, 'present'], [initial, null, 'present'], [initial, initial, 'present']], label)
+      } catch (error) { failures.push({ case: `${row.tree}/${row.mode}/${row.view}`, message: error.message }) }
+    }
+    assert.deepEqual(failures, [])
+  } finally { await page.close() }
+})

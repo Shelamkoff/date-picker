@@ -230,7 +230,11 @@ function mountInput<Value>(host: HTMLElement, options: {
   function isDraftClean() { return !dirty && input.value === draftText }
   function commit() {
     flushResets()
-    if (input.readOnly || input.disabled || destroyed || committing) return input.validity.valid
+    // Disabled controls (including descendants of a disabled fieldset, except
+    // its first legend) are omitted by the native form. A stale custom error
+    // must not block submission, nor should an excluded draft be committed.
+    if (input.matches(':disabled')) return true
+    if (input.readOnly || destroyed || committing) return input.validity.valid
     // A host or the browser may update the text without firing an input event.
     if (input.value !== draftText) readDraft()
     if (!dirty) return input.validity.valid
