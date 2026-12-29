@@ -956,6 +956,7 @@ export class CalendarDatePicker {
     const ready = prepared ?? this.#prepareRender()
     if (this.#destroyed || revision !== this.#mutationRevision) return false
     const { value, formatted, open, todayDisabled, month, nextMonth } = ready
+    const navigationFocus = this.#activeElement()
     this.#popover.classList.toggle('sdp-calendar--two-months', Boolean(nextMonth))
     this.#nextGrid.hidden = !nextMonth
     this.#nextTitle.hidden = !nextMonth
@@ -977,7 +978,9 @@ export class CalendarDatePicker {
     this.#previous.setAttribute('aria-label', this.#view.previousMonthLabel)
     this.#next.setAttribute('aria-label', this.#view.nextMonthLabel)
     this.#previous.disabled = this.#view.disabled || !this.#model.canNavigate(-1)
+    if (this.#destroyed || revision !== this.#mutationRevision) return false
     this.#next.disabled = this.#view.disabled || !this.#model.canNavigate(1)
+    if (this.#destroyed || revision !== this.#mutationRevision) return false
     this.#today.textContent = this.#view.todayLabel
     this.#today.hidden = !this.#view.showToday
     this.#today.disabled = todayDisabled
@@ -992,6 +995,18 @@ export class CalendarDatePicker {
       this.#syncPeriod(month)
     }
     if (this.#destroyed || revision !== this.#mutationRevision) return false
+    // A focused header arrow may become disabled at the newly viewed bound.
+    // Restore available calendar focus before the popup's focusout check,
+    // unless a host callback has already selected another destination.
+    if (month && !this.#period && !this.#view.disabled
+      && ((navigationFocus === this.#previous && this.#previous.disabled)
+        || (navigationFocus === this.#next && this.#next.disabled))) {
+      const focused = this.#activeElement()
+      if (!focused || focused === navigationFocus || focused === this.#document.body) {
+        this.#calendarFocusTarget().focus({ preventScroll: true })
+        if (this.#destroyed || revision !== this.#mutationRevision) return false
+      }
+    }
     if (this.#open) { this.#attachListeners(); this.#queuePosition() }
     else { this.#detachListeners(); this.#popover.style.removeProperty('transform') }
     this.#lastRender = ready

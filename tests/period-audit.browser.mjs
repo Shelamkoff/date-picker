@@ -139,3 +139,113 @@ test('both period views capture structural construction and update options once 
     })
   } finally { await page.close() }
 })
+
+test('keyboard navigation retains focus at calendar and period bounds without selecting a value', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1000, height: 800 } })
+  try {
+    await page.goto(url)
+    const results = []
+    for (const family of ['calendar-inline', 'calendar-popup', 'period-month', 'period-year', 'embedded-period']) {
+      for (const direction of ['next', 'previous']) {
+        for (const mode of ['boundary', 'nonterminal', 'redirect']) {
+          const boundary = mode !== 'nonterminal'
+          await page.evaluate(async ({ family, boundary }) => {
+            const { CalendarDatePicker, createPeriodPicker } = await import('./dist/index.js')
+            const host = document.createElement('section')
+            host.id = 'navigation-focus-fixture'
+            host.style.position = 'relative'
+            const outside = document.createElement('button')
+            outside.id = 'navigation-focus-outside'
+            outside.textContent = 'Outside'
+            document.body.append(host, outside)
+            const changes = []
+            const onChange = (value, reason) => changes.push(['callback', value, reason])
+            host.addEventListener('date-picker-change', event => changes.push(['event', event.detail]))
+            let picker
+            if (family === 'period-month' || family === 'period-year') {
+              picker = family === 'period-month'
+                ? createPeriodPicker(host, { precision: 'month', value: '2026-06', min: boundary ? '2025-01' : '2024-01', max: boundary ? '2027-12' : '2028-12', onChange })
+                : createPeriodPicker(host, { precision: 'year', value: '2026', min: boundary ? '2009' : '2000', max: boundary ? '2040' : '2060', onChange })
+            } else {
+              const embedded = family === 'embedded-period'
+              picker = new CalendarDatePicker(host, {
+                inline: family === 'calendar-inline', monthYearNavigation: embedded,
+                value: new Date(2026, 1, 14), now: () => new Date(2026, 1, 14),
+                minDate: embedded ? new Date(boundary ? 2025 : 2024, 0, 1) : new Date(2026, boundary ? 0 : -1, 1),
+                maxDate: embedded ? new Date(boundary ? 2027 : 2028, 11, 31) : new Date(2026, boundary ? 2 : 3, 30),
+                onChange,
+              })
+              if (family !== 'calendar-inline') picker.open()
+            }
+            globalThis.navigationFocusFixture = { picker, host, outside, changes, initialValue: String(picker.value) }
+          }, { family, boundary })
+          const root = page.locator('#navigation-focus-fixture')
+          if (family === 'embedded-period') await root.locator('.sdp-calendar__caption').click()
+          // Popup initial-focus work is asynchronous. Start each real keyboard
+          // interaction from the intended header after its view has settled.
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+          const header = root.locator(`${family === 'embedded-period' ? '.sdp-period ' : ''}.sdp-calendar__nav--${direction}`)
+          await header.focus()
+          await header.evaluate((nav, redirect) => {
+            const fixture = globalThis.navigationFocusFixture
+            fixture.nav = nav
+            fixture.wasFocused = document.activeElement === nav
+            fixture.wasEnabled = !nav.disabled
+            if (redirect) nav.addEventListener('blur', () => fixture.outside.focus(), { once: true })
+          }, mode === 'redirect')
+          await page.keyboard.press('Enter')
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+          const receipt = await page.evaluate(({ family, mode }) => {
+            const { picker, host, nav, outside, changes, initialValue, wasFocused, wasEnabled } = globalThis.navigationFocusFixture
+            const active = document.activeElement
+            return {
+              wasFocused, wasEnabled, disabled: nav.disabled,
+              sameHeader: active === nav, inside: host.contains(active),
+              enabledFocus: active instanceof HTMLButtonElement && !active.disabled,
+              outside: active === outside,
+              open: family.startsWith('period-') ? true : picker.isOpen,
+              valueUnchanged: String(picker.value) === initialValue, notifications: changes.length,
+              mode,
+            }
+          }, { family, mode })
+          results.push({ family, direction, mode, ...receipt })
+          if (mode === 'boundary' && receipt.inside && receipt.enabledFocus) {
+            // Focus goes to a real selectable cell, not merely an inert
+            // container. A second trusted Enter must complete a selection.
+            await page.keyboard.press('Enter')
+            if (family === 'embedded-period') {
+              const navigationOnly = await page.evaluate(() => {
+                const { picker, host, changes } = globalThis.navigationFocusFixture
+                return picker.isOpen && host.contains(document.activeElement) && changes.length === 0
+              })
+              assert.equal(navigationOnly, true, 'Selecting an embedded month only navigates')
+              await page.keyboard.press('Enter')
+            }
+            const selection = await page.evaluate(() => {
+              const { picker, changes, initialValue } = globalThis.navigationFocusFixture
+              return { changed: String(picker.value) !== initialValue, notifications: changes.map(entry => entry[0]) }
+            })
+            assert.deepEqual(selection, { changed: true, notifications: ['callback', 'event'] },
+              `Selection after boundary navigation: ${family} ${direction}`)
+          }
+          await page.evaluate(() => {
+            const { picker, host, outside } = globalThis.navigationFocusFixture
+            picker.destroy(); host.remove(); outside.remove()
+            delete globalThis.navigationFocusFixture
+          })
+        }
+      }
+    }
+    for (const result of results) {
+      const { family, direction, mode } = result
+      const redirect = mode === 'redirect'
+      const boundary = mode !== 'nonterminal'
+      assert.deepEqual(result, {
+        family, direction, mode, wasFocused: true, wasEnabled: true, disabled: boundary,
+        sameHeader: !boundary, inside: !redirect, enabledFocus: true, outside: redirect,
+        open: !(redirect && (family === 'calendar-popup' || family === 'embedded-period')),
+        valueUnchanged: true, notifications: 0,
+      }, JSON.stringify(result))
+    }
+  } finally { await page.close() }
+})

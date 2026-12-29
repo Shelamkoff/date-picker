@@ -101,6 +101,7 @@ export class PeriodPicker {
   #year: number
   #yearPage: number | null = null
   #destroyed = false
+  #renderRevision = 0
 
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
     const captured = captureOptions(options)
@@ -250,11 +251,14 @@ export class PeriodPicker {
   #firstYear(): number { return Math.floor(((this.#yearPage ?? this.#year) - 1) / 12) * 12 + 1 }
 
   #render(direction?: -1 | 1): void {
+    const revision = ++this.#renderRevision
     const { precision, locale, disabled, readOnly } = this.#options
     const monthMode = this.#monthView
     const choosingYear = this.#yearPage !== null
     const root = this.element.getRootNode()
-    const focused = 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : this.#document.activeElement
+    const activeElement = () => 'activeElement' in root
+      ? (root as Document | ShadowRoot).activeElement ?? this.#document.activeElement : this.#document.activeElement
+    const focused = activeElement()
     const active = this.#grid.contains(focused) ? (focused as HTMLButtonElement).value : null
     const months = createMonthFormatter(locale, 'long')
     const years = createNumberFormatter(locale, 1, false)
@@ -271,7 +275,9 @@ export class PeriodPicker {
     this.#previous.setAttribute('aria-label', monthMode ? this.#options.previousYearLabel ?? this.#options.previousLabel ?? 'Previous year' : this.#options.previousLabel ?? 'Previous years')
     this.#next.setAttribute('aria-label', monthMode ? this.#options.nextYearLabel ?? this.#options.nextLabel ?? 'Next year' : this.#options.nextLabel ?? 'Next years')
     this.#previous.disabled = Boolean(disabled || this.#clampYear(first - 1) >= first)
+    if (this.#destroyed || revision !== this.#renderRevision) return
     this.#next.disabled = Boolean(disabled || this.#clampYear(last + 1) <= last)
+    if (this.#destroyed || revision !== this.#renderRevision) return
     this.#clear.hidden = !this.#options.clearable
     this.#clear.disabled = Boolean(disabled || readOnly || !this.#value)
     this.#clear.textContent = this.#options.clearLabel ?? 'Clear'
@@ -294,7 +300,16 @@ export class PeriodPicker {
     if (direction) this.#grid.dataset.direction = direction === 1 ? 'next' : 'previous'
     else delete this.#grid.dataset.direction
     this.#grid.replaceChildren(...buttons)
+    if (this.#destroyed || revision !== this.#renderRevision) return
     if (active) focusable?.focus({ preventScroll: true })
+    // The active navigation arrow can retire when the final page is shown.
+    // Preserve native focus within the current period rather than blurring
+    // an enclosing calendar popup or overriding a host's new focus target.
+    else if (!disabled && ((focused === this.#previous && this.#previous.disabled)
+      || (focused === this.#next && this.#next.disabled))) {
+      const current = activeElement()
+      if (!current || current === focused || current === this.#document.body) this.focus()
+    }
   }
 
   #onSelect = (event: MouseEvent): void => {
