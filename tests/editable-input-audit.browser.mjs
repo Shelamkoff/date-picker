@@ -307,6 +307,90 @@ test('closing a native popover from the host synchronizes the input and allows r
   } finally { await page.close() }
 })
 
+test('a completed native host close can be reopened before its queued toggle', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    const location = new URL('popover-harness.html', url).href
+    await page.route(location, route => route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="en"><link rel="stylesheet" href="./src/style.css"><body></body></html>',
+    }))
+    await page.goto(location)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const observations = []
+      for (const tree of ['light', 'closed']) for (const view of ['wheel', 'calendar', 'time', 'period']) {
+        const outer = document.createElement('div')
+        document.body.append(outer)
+        const root = tree === 'light' ? outer : outer.attachShadow({ mode: 'closed' })
+        if (tree === 'closed') {
+          const style = document.createElement('link')
+          style.rel = 'stylesheet'
+          style.href = './src/style.css'
+          const loaded = new Promise(resolve => style.addEventListener('load', resolve, { once: true }))
+          root.append(style)
+          await loaded
+        }
+        const host = document.createElement('div')
+        root.append(host)
+        const value = view === 'time' ? '12:30' : view === 'period' ? '2026-09' : new Date(2026, 8, 15)
+        const changes = []
+        const field = createDatePickerInput(host, { view, value, onChange: (_value, reason) => changes.push(reason) })
+        const panel = field.element.querySelector('.sdp-date-input__panel')
+        const state = () => [
+          field.input.getAttribute('aria-expanded'), panel.hidden,
+          panel.matches(':popover-open'), panel.getClientRects().length > 0,
+        ]
+        let openings = 0
+        panel.addEventListener('beforetoggle', event => { if (event.newState === 'open') openings++ })
+        try {
+          // Reentrant open during the native opening itself must remain a no-op.
+          panel.addEventListener('beforetoggle', () => field.open(), { once: true })
+          field.open()
+          const initial = state()
+          field.open()
+          const idempotent = state()
+          const beforeCloseCount = openings
+          const toggled = new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('Native popover toggle was not delivered')), 10_000)
+            panel.addEventListener('toggle', event => { clearTimeout(timeout); resolve(event) }, { once: true })
+          })
+          panel.hidePopover()
+          const nativeClosed = !panel.matches(':popover-open')
+          // The host's native close has finished, but its queued notification
+          // has not yet been delivered. The explicit new request must win.
+          field.open()
+          const reopened = state()
+          await toggled
+          const settled = state()
+          const afterReopenCount = openings
+          // The same early reopen can still be canceled by the native host.
+          panel.hidePopover()
+          panel.addEventListener('beforetoggle', event => event.preventDefault(), { once: true })
+          field.open()
+          const canceled = state()
+          field.open()
+          const recovered = state()
+          field.close()
+          const closed = state()
+          observations.push({ tree, view, initial, idempotent, beforeCloseCount, nativeClosed,
+            reopened, settled, afterReopenCount, canceled, recovered, closed, changes, unchanged: field.value instanceof Date
+              ? field.value.getTime() === value.getTime() : field.value === value })
+        } finally { field.destroy(); outer.remove() }
+      }
+      return observations
+    })
+    const open = ['true', false, true, true]
+    const closed = ['false', true, false, false]
+    assert.deepEqual(result, ['light', 'closed'].flatMap(tree =>
+      ['wheel', 'calendar', 'time', 'period'].map(view => ({
+        tree, view, initial: open, idempotent: open, beforeCloseCount: 1, nativeClosed: true,
+        reopened: open, settled: open, afterReopenCount: 2, canceled: closed, recovered: open,
+        closed, changes: [], unchanged: true,
+      }))))
+  } finally { await page.close() }
+})
+
 test('submit and Enter validate the actual field text even without input events', async () => {
   const page = await browser.newPage()
   try {

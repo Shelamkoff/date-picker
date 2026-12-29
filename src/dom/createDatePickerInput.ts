@@ -107,6 +107,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   element.append(label, popup)
 
   let open = Boolean(options.inline)
+  let opening = false
   let dirty = false
   let draftText = ''
   let invalidDraft = false
@@ -184,9 +185,18 @@ function mountInput<Value>(host: HTMLElement, options: {
   }
   function show() {
     bindEventRoot()
-    if (destroyed || options.disabled || options.inline || open || !element.isConnected) return
+    if (destroyed || options.disabled || options.inline || !element.isConnected) return
+    if (open) {
+      // A host may have completed hidePopover() before the queued toggle.
+      // Reconcile that closed native panel, but not a show still in its
+      // beforetoggle dispatch, or an already open/fallback panel.
+      if (opening || typeof popup.showPopover !== 'function' || popup.matches(':popover-open')) return
+      close()
+    }
     open = true
     popup.hidden = false
+    const wasOpening = opening
+    opening = true
     try {
       popup.showPopover?.()
       // beforetoggle can call close() before the browser actually opens the panel.
@@ -199,6 +209,7 @@ function mountInput<Value>(host: HTMLElement, options: {
       input.setAttribute('aria-expanded', 'true')
       position()
     } catch (error) { close(); throw error }
+    finally { opening = wasOpening }
   }
   function hideNativePopover() {
     if (typeof popup.hidePopover === 'function' && popup.matches(':popover-open')) popup.hidePopover()
