@@ -21,6 +21,7 @@ const WHEEL_ID_KEY = Symbol.for('@shelamkoff/date-picker/wheel-id')
 const SCROLL_SETTLE_DELAY = 90
 const INPUT_COMMIT_DELAY = 700
 const POSITION_EPSILON = 0.5
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock'])
 
 function nextWheelId(document: Document): number {
   const registry = document as Document & { [WHEEL_ID_KEY]?: number }
@@ -531,6 +532,9 @@ export class WheelColumn {
 
   #handleKeydown = (event: KeyboardEvent): void => {
     if (!this.#interactive || this.#destroyed || shouldIgnoreKey(event)) return
+    // A modifier may be part of the next character (e.g. mixed-case
+    // month text or Shift+Tab), not the end of the pending input.
+    if (MODIFIER_KEYS.has(event.key)) return
 
     if (event.key === 'Backspace' && this.#inputBuffer) {
       event.preventDefault()
@@ -573,7 +577,7 @@ export class WheelColumn {
       return
     }
 
-    this.#clearInput()
+    const discardedPreview = this.#clearInput()
     const pageStep = Math.max(1, this.#visibleItems - 1)
     switch (event.key) {
       case 'ArrowUp': event.preventDefault(); this.#move(-1); break
@@ -598,6 +602,8 @@ export class WheelColumn {
         event.preventDefault()
         this.recenter()
         break
+      default:
+        if (discardedPreview) this.recenter()
     }
   }
 
@@ -616,7 +622,8 @@ export class WheelColumn {
       return true
     }
 
-    this.#clearInput()
+    // Reject invalid input without leaving a non-selected option centered.
+    if (this.#clearInput()) this.recenter()
     return false
   }
 
@@ -667,16 +674,18 @@ export class WheelColumn {
     }
   }
 
-  #clearInput(): void {
+  #clearInput(): boolean {
     if (this.#inputTimer !== undefined) clearTimeout(this.#inputTimer)
     this.#inputTimer = undefined
-    if (!this.#inputBuffer && this.#inputPreviewIndex < 0) return
+    const hadPreview = this.#inputPreviewIndex >= 0
+    if (!this.#inputBuffer && !hadPreview) return false
     this.#inputBuffer = ''
     this.#inputPreviewIndex = -1
     this.element.classList.remove('is-typing')
     this.element.removeAttribute('data-input')
     this.#clearInputPreview()
     this.#updateActiveDescendant()
+    return hadPreview
   }
 
   #updateSelectionState(): void {
