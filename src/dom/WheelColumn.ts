@@ -367,8 +367,11 @@ export class WheelColumn {
   }
 
   #queueRecenter(): void {
+    // A view change may queue a recenter just before a callback starts a
+    // newer wheel or keyboard interaction. Never retire that newer work.
+    const generation = this.#motion.generation
     queueMicrotask(() => {
-      if (!this.#destroyed && this.#interactive) this.recenter()
+      if (!this.#destroyed && this.#interactive && generation === this.#motion.generation) this.recenter()
     })
   }
 

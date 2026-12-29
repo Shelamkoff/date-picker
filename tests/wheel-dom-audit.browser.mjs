@@ -327,3 +327,45 @@ test('a wheel event consumed by a host does not start a picker selection', async
   })
   assert.deepEqual(result, [false, true])
 })
+
+for (const reducedMotion of ['no-preference', 'reduce']) {
+  test(`a responsive wheel update inside onChange cannot cancel newer wheel input (${reducedMotion})`, async () => {
+    const page = await browser.newPage({ timezoneId: 'UTC', reducedMotion })
+    try {
+      await page.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="./src/style.css">' }))
+      await page.goto(url)
+      const result = await page.evaluate(async () => {
+        const { DatePicker } = await import('./dist/index.js')
+        const host = document.createElement('div')
+        document.body.append(host)
+        const changes = []
+        let consumed = false
+        let picker, dayWheel, finish
+        const selected = new Promise(resolve => { finish = resolve })
+        picker = new DatePicker(host, {
+          value: new Date(2026, 5, 15),
+          onChange(value) {
+            changes.push(value.getDate())
+            if (value.getDate() === 16) {
+              picker.update({ visibleRows: 7 })
+              consumed = !dayWheel.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }))
+            } else if (value.getDate() === 17) finish()
+          },
+        })
+        try {
+          picker.open()
+          dayWheel = host.querySelector('.sdp-wheel[aria-label="Day"]')
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          dayWheel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+          await Promise.resolve()
+          const pending = dayWheel.classList.contains('is-settling')
+          let timeout
+          try { await Promise.race([selected, new Promise(resolve => { timeout = setTimeout(resolve, 3000) })]) }
+          finally { clearTimeout(timeout) }
+          return { consumed, pending, changes, day: picker.value.getDate() }
+        } finally { picker.destroy(); host.remove() }
+      })
+      assert.deepEqual(result, { consumed: true, pending: true, changes: [16, 17], day: 17 })
+    } finally { await page.close() }
+  })
+}
