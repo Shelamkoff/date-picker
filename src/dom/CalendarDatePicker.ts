@@ -224,6 +224,8 @@ function hasSelection(value: CalendarSelectionValue, mode: CalendarSelectionMode
   return (value as CalendarRange).start !== null
 }
 
+type FocusCheck = { handle?: ReturnType<typeof setTimeout> }
+
 /** Complete, accessible calendar view. Does not alter the existing wheel-picker API. */
 export class CalendarDatePicker {
   readonly host: HTMLElement
@@ -264,6 +266,7 @@ export class CalendarDatePicker {
   #releasePointerDown: (() => void) | null = null
   #replacingGrid = false
   #internalPointerId: number | null = null
+  #focusCheck: FocusCheck | undefined
   #id: string
   #explicitWeekStart: boolean
   #mutationRevision = 0
@@ -302,6 +305,7 @@ export class CalendarDatePicker {
     this.element = root
     root.addEventListener('keydown', this.#onRootKeydown, true)
     root.addEventListener('focusout', this.#onFocusOut)
+    root.addEventListener('focusin', this.#onFocusIn)
 
     this.#control = create('div', 'sdp-datepicker__control')
     this.#trigger = button('sdp-datepicker__trigger', '')
@@ -451,6 +455,8 @@ export class CalendarDatePicker {
     this.#assertAlive()
     if (this.#view.disabled || this.#view.inline || this.#open) return
     this.#mutate(revision => {
+      this.#clearFocusCheck()
+      if (this.#destroyed || revision !== this.#mutationRevision) return
       this.#open = true
       this.#focusedDay = null
       try {
@@ -525,6 +531,7 @@ export class CalendarDatePicker {
     this.#detachListeners()
     this.element.removeEventListener('keydown', this.#onRootKeydown, true)
     this.element.removeEventListener('focusout', this.#onFocusOut)
+    this.element.removeEventListener('focusin', this.#onFocusIn)
     this.#trigger.removeEventListener('click', this.#onTriggerClick)
     this.#clear.removeEventListener('click', this.#onClearClick)
     this.#previous.removeEventListener('click', this.#onPreviousClick)
@@ -799,14 +806,36 @@ export class CalendarDatePicker {
     this.close()
     this.#trigger.focus()
   }
+  #clearFocusCheck(): void {
+    const pending = this.#focusCheck
+    this.#focusCheck = undefined
+    if (pending?.handle !== undefined) clearTimeout(pending.handle)
+  }
+  #onFocusIn = (): void => this.#clearFocusCheck()
+
   #onFocusOut = (): void => {
     if (!this.#open || this.#replacingGrid || this.#internalPointerId !== null) return
-    queueMicrotask(() => {
-      if (!this.#open || this.#destroyed || this.#internalPointerId !== null) return
-      const root = this.element.getRootNode() as Document | ShadowRoot
-      const focus = root.activeElement ?? this.#document.activeElement
-      if (!focus || !this.element.contains(focus)) this.close()
-    })
+    const previous = this.#focusCheck
+    const pending: FocusCheck = {}
+    this.#focusCheck = pending
+    try {
+      if (previous?.handle !== undefined) clearTimeout(previous.handle)
+      if (this.#focusCheck !== pending || !this.#open || this.#destroyed) return
+      // Native Tab can run microtasks between focusout and focusin, while
+      // activeElement still points at the body. Wait for the complete transfer.
+      const handle = setTimeout(() => {
+        if (this.#focusCheck !== pending) return
+        this.#focusCheck = undefined
+        if (!this.#open || this.#destroyed || this.#replacingGrid || this.#internalPointerId !== null) return
+        const focus = this.#activeElement()
+        if (!focus || !this.element.contains(focus)) this.close()
+      }, 0)
+      if (this.#focusCheck === pending) pending.handle = handle
+      else clearTimeout(handle)
+    } catch (error) {
+      if (this.#focusCheck === pending) this.#focusCheck = undefined
+      throw error
+    }
   }
 
   #focusNearest(from: number, direction: number, searchDays: number): void {
@@ -1167,6 +1196,7 @@ export class CalendarDatePicker {
     if (!this.#open) return
     if (inside) {
       this.#internalPointerId = event.pointerId
+      this.#clearFocusCheck()
       return
     }
     this.#internalPointerId = null
@@ -1188,6 +1218,7 @@ export class CalendarDatePicker {
     this.#listening = true
   }
   #detachListeners(): void {
+    this.#clearFocusCheck()
     if (this.#listening) {
       this.#releasePointerDown?.()
       this.#releasePointerDown = null
