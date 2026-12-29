@@ -107,6 +107,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   element.append(label, popup)
 
   let open = Boolean(options.inline)
+  let popupLifetime = 0
   let opening = false
   let dirty = false
   let draftText = ''
@@ -194,6 +195,7 @@ function mountInput<Value>(host: HTMLElement, options: {
       close()
     }
     open = true
+    popupLifetime++
     popup.hidden = false
     const wasOpening = opening
     opening = true
@@ -217,6 +219,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   function close() {
     if (!open || options.inline) return
     open = false
+    popupLifetime++
     hideNativePopover()
     popup.hidden = true
     input.setAttribute('aria-expanded', 'false')
@@ -356,14 +359,21 @@ function mountInput<Value>(host: HTMLElement, options: {
       pending.settle()
     }
   }
+  // The outside listeners survive close/reopen and new draft edits. Only a
+  // deferred ambiguous host hit must still own the original field state.
+  function captureOutsideOwner(): () => boolean {
+    const token = revision
+    const lifetime = popupLifetime
+    return () => !destroyed && revision === token && popupLifetime === lifetime
+  }
   // The form may live in the document or in the input's shadow tree.
   function bindEventRoot() {
     if (destroyed) return
     const next = element.getRootNode()
     if (next === eventRoot && releaseOutside) return
     releaseOutside?.()
-    const releasePointer = listenTreeEvent(element, 'pointerdown', outside)
-    const releaseFocus = listenTreeEvent(element, 'focusin', outside)
+    const releasePointer = listenTreeEvent(element, 'pointerdown', outside, captureOutsideOwner)
+    const releaseFocus = listenTreeEvent(element, 'focusin', outside, captureOutsideOwner)
     releaseOutside = () => { releasePointer(); releaseFocus() }
     if (next === eventRoot) return
     if (eventRoot && eventRoot !== document) {

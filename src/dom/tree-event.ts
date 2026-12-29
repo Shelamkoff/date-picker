@@ -7,6 +7,7 @@ export function listenTreeEvent<K extends keyof GlobalEventHandlersEventMap>(
   element: HTMLElement,
   type: K,
   callback: (event: GlobalEventHandlersEventMap[K], inside: boolean) => void,
+  captureCurrent?: () => () => boolean,
 ): () => void {
   const scopes: Array<{ target: Node; innerHost: Element | null }> = []
   let root = element.getRootNode()
@@ -18,26 +19,65 @@ export function listenTreeEvent<K extends keyof GlobalEventHandlersEventMap>(
     root = innerHost.getRootNode()
   }
   if (root !== element.ownerDocument) scopes.push({ target: element.ownerDocument, innerHost: null })
-  const handled = new WeakSet<Event>()
+  type Dispatch = {
+    delivered: boolean
+    ambiguous: boolean
+    isCurrent: (() => boolean) | undefined
+    task: ReturnType<typeof setTimeout> | undefined
+  }
+  const view = element.ownerDocument.defaultView
+  const setTask = (run: () => void) => view ? view.setTimeout(run, 0) : setTimeout(run, 0)
+  const clearTask = (handle: ReturnType<typeof setTimeout>) => {
+    if (view) view.clearTimeout(handle)
+    else clearTimeout(handle)
+  }
+  const pending = new Map<Event, Dispatch>()
   let active = true
-  const deliver = (event: Event, inside: boolean): void => {
-    if (!active || handled.has(event)) return
-    handled.add(event)
-    queueMicrotask(() => handled.delete(event))
+  const current = (event: Event, dispatch: Dispatch) => active && pending.get(event) === dispatch
+  const finish = (event: Event, dispatch: Dispatch): void => {
+    if (!current(event, dispatch)) return
+    pending.delete(event)
+    if (!dispatch.delivered && dispatch.ambiguous && event.eventPhase === 0 && (dispatch.isCurrent?.() ?? true)) {
+      callback(event as GlobalEventHandlersEventMap[K], false)
+    }
+  }
+  const track = (event: Event): Dispatch => {
+    const existing = pending.get(event)
+    if (existing) return existing
+    const dispatch: Dispatch = { delivered: false, ambiguous: false, isCurrent: undefined, task: undefined }
+    pending.set(event, dispatch)
+    queueMicrotask(() => {
+      if (!current(event, dispatch)) return
+      // Trusted events can run microtasks between native capture listeners.
+      // Resolve an ambiguous host hit, and retire the dedup record, only
+      // after dispatch. Ordinary synchronous dispatch needs no timer.
+      if (event.eventPhase === 0) { finish(event, dispatch); return }
+      const handle = setTask(() => { dispatch.task = undefined; finish(event, dispatch) })
+      if (current(event, dispatch)) dispatch.task = handle
+      else clearTask(handle)
+    })
+    return dispatch
+  }
+  const deliver = (event: Event, dispatch: Dispatch, inside: boolean): void => {
+    dispatch.delivered = true
     callback(event as GlobalEventHandlersEventMap[K], inside)
   }
   const cleanups = scopes.map(({ target, innerHost: boundary }) => {
     const listener = (event: Event): void => {
-      if (!active || handled.has(event)) return
+      if (!active) return
+      const dispatch = track(event)
+      if (dispatch.delivered) return
       const path = event.composedPath()
-      if (path.includes(element)) { deliver(event, true); return }
+      if (path.includes(element)) { deliver(event, dispatch, true); return }
       if (boundary && path.includes(boundary)) {
-        // If the event really hit the host itself, it never enters the
-        // inner scope. Resolve that case once dispatch has finished.
-        queueMicrotask(() => deliver(event, false))
+        if (!dispatch.ambiguous) {
+          dispatch.ambiguous = true
+          dispatch.isCurrent = captureCurrent?.()
+        }
+        // A deeper capture scope can still resolve the actual path.
         return
       }
-      deliver(event, false)
+      deliver(event, dispatch, false)
     }
     target.addEventListener(type, listener, true)
     return () => target.removeEventListener(type, listener, true)
@@ -45,6 +85,8 @@ export function listenTreeEvent<K extends keyof GlobalEventHandlersEventMap>(
   return () => {
     if (!active) return
     active = false
+    for (const dispatch of pending.values()) if (dispatch.task !== undefined) clearTask(dispatch.task)
+    pending.clear()
     for (const cleanup of cleanups) cleanup()
   }
 }
