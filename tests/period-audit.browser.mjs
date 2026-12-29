@@ -75,3 +75,67 @@ test('time and period DOM events use public values rather than internal Date obj
   assert.deepEqual(result,[{value:'09:31',reason:'select'},{value:'2026-08',reason:'select'},{value:'2027',reason:'select'}])
  }finally{await page.close()}
 })
+
+test('both period views capture structural construction and update options once before validation', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createPeriodPicker } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const rows = []
+      for (const view of ['calendar', 'wheel']) {
+        const changes = []
+        const reads = { view: 0, change: 0, select: 0, initial: 0, value: 0, min: 0 }
+        const config = Object.assign(Object.create({
+          get onSelect() { reads.select++; return value => changes.push([value, 'selected']) },
+        }), { precision: 'month', min: '2026-01', max: '2026-12' })
+        Object.defineProperties(config, {
+          view: { enumerable: true, get() { reads.view++; return view } },
+          value: { enumerable: true, get() { return ++reads.initial === 1 ? '2026-07' : '2027-01' } },
+          onChange: {
+            enumerable: true, configurable: true,
+            get() {
+              reads.change++
+              delete this.onChange
+              return (value, reason) => changes.push([value, reason])
+            },
+          },
+        })
+        const picker = createPeriodPicker(host, config)
+        try {
+          const patch = Object.create({
+            get min() { reads.min++; return '2026-08' },
+          })
+          Object.defineProperty(patch, 'value', {
+            enumerable: true,
+            get() { return ++reads.value === 1 ? '2026-08' : '2027-01' },
+          })
+          picker.update(patch)
+          const updated = picker.value
+          let rejected = false
+          try { picker.update({ value: '2027-01', max: '2026-09' }) }
+          catch (error) { rejected = error instanceof RangeError }
+          const preserved = picker.value
+          picker.setValue('2026-11') // The invalid patch's max must not be adopted.
+          picker.setValue('2026-08')
+          let constrained = false
+          try { picker.setValue('2026-07') }
+          catch (error) { constrained = error instanceof RangeError }
+          if (view === 'calendar') host.querySelector('button[value="2026-09"]').click()
+          else host.querySelector('[role="listbox"][aria-label="Month"]').dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'ArrowDown', bubbles: true, cancelable: true,
+          }))
+          rows.push({ view, reads, updated, rejected, preserved, constrained, selected: picker.value, changes })
+        } finally { picker.destroy() }
+      }
+      host.remove()
+      return rows
+    })
+    for (const row of result) assert.deepEqual(row, {
+      view: row.view, reads: { view: 1, change: 1, select: 1, initial: 1, value: 1, min: 1 },
+      updated: '2026-08', rejected: true, preserved: '2026-08', constrained: true,
+      selected: '2026-09', changes: [['2026-09', 'select'], ['2026-09', 'selected']],
+    })
+  } finally { await page.close() }
+})

@@ -33,6 +33,23 @@ export interface PeriodPickerConfiguration extends PeriodPickerOptions {
 const yearText = (year: number) => String(year).padStart(4, '0')
 const monthText = (year: number, month: number) => `${yearText(year)}-${String(month).padStart(2, '0')}`
 
+const periodOptionKeys = [
+  'value', 'precision', 'min', 'max', 'locale', 'disabled', 'readOnly', 'clearable',
+  'pickerLabel', 'previousLabel', 'nextLabel', 'previousYearLabel', 'nextYearLabel',
+  'clearLabel', 'loop', 'visibleRows', 'onChange', 'onSelect',
+] as const satisfies readonly (keyof PeriodPickerOptions)[]
+
+// A structural option can be supplied by an inherited or self-removing getter.
+// Capture its value before validating or mutating either widget.
+function captureOptions(options: PeriodPickerOptions & InternalPeriodEvents): PeriodPickerOptions & InternalPeriodEvents {
+  const snapshot: PeriodPickerOptions & InternalPeriodEvents = {}
+  for (const key of periodOptionKeys) {
+    if (key in options) Object.assign(snapshot, { [key]: options[key] })
+  }
+  if (suppressPeriodEvent in options) Object.assign(snapshot, { [suppressPeriodEvent]: options[suppressPeriodEvent] })
+  return snapshot
+}
+
 function resolve(options: PeriodPickerOptions) {
   const precision = options.precision ?? 'month'
   if (precision !== 'month' && precision !== 'year') throw new RangeError('Unknown period precision')
@@ -62,7 +79,8 @@ function validatePeriod(value: string | null, options: ResolvedPeriodOptions): s
 }
 
 function updatedValue(current: string | null, patch: Partial<PeriodPickerOptions>, options: ResolvedPeriodOptions): string | null {
-  if (patch.value !== undefined) return validatePeriod(patch.value, options)
+  const { value } = patch
+  if (value !== undefined) return validatePeriod(value, options)
   return current && parsePeriodValue(current, options.precision) && available(current, options) ? current : null
 }
 
@@ -85,13 +103,14 @@ export class PeriodPicker {
   #destroyed = false
 
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
+    const captured = captureOptions(options)
     this.#host = host
-    this.#emitDomChange = !(options as PeriodPickerOptions & InternalPeriodEvents)[suppressPeriodEvent]
+    this.#emitDomChange = !captured[suppressPeriodEvent]
     this.#document = host.ownerDocument
     this.#events = new (this.#document.defaultView?.AbortController ?? AbortController)()
-    this.#options = resolve(options)
+    this.#options = resolve(captured)
     this.#year = this.#clampYear(new Date().getFullYear())
-    this.#value = this.#validate(options.value ?? null)
+    this.#value = this.#validate(captured.value ?? null)
     if (this.#value) this.#year = Number(this.#value.slice(0, 4))
 
     const root = this.#document.createElement('div')
@@ -146,8 +165,9 @@ export class PeriodPicker {
     const previous = this.#options
     const previousValue = this.#value
     const previousYear = this.#year, previousPage = this.#yearPage
-    const next = resolve({ ...previous, ...options })
-    const value = updatedValue(previousValue, options, next)
+    const patch = captureOptions(options)
+    const next = resolve({ ...previous, ...patch })
+    const value = updatedValue(previousValue, patch, next)
     this.#options = next
     this.#value = value
     try {
@@ -352,9 +372,10 @@ export class PeriodWheelPicker {
   #destroyed = false
 
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
+    const captured = captureOptions(options)
     this.#host = host
-    this.#options = resolve(options)
-    this.#value = validatePeriod(options.value ?? null, this.#options)
+    this.#options = resolve(captured)
+    this.#value = validatePeriod(captured.value ?? null, this.#options)
     this.#widget = new DatePicker(host, this.#configuration(this.#options, this.#value))
   }
 
@@ -390,8 +411,9 @@ export class PeriodWheelPicker {
 
   update(options: Partial<PeriodPickerOptions>): void {
     this.#assertAlive()
-    const next = resolve({ ...this.#options, ...options })
-    const value = updatedValue(this.#value, options, next)
+    const patch = captureOptions(options)
+    const next = resolve({ ...this.#options, ...patch })
+    const value = updatedValue(this.#value, patch, next)
     const configuration = this.#configuration(next, value)
     if (next.precision !== this.#options.precision) {
       // The date widget's precision is construction-only. Build the new view
@@ -417,6 +439,7 @@ export class PeriodWheelPicker {
 }
 
 export function createPeriodPicker(host: HTMLElement, options: PeriodPickerConfiguration = {}): PeriodPicker | PeriodWheelPicker {
-  if (options.view !== undefined && options.view !== 'calendar' && options.view !== 'wheel') throw new RangeError('Unknown period view')
-  return options.view === 'wheel' ? new PeriodWheelPicker(host, options) : new PeriodPicker(host, options)
+  const { view } = options
+  if (view !== undefined && view !== 'calendar' && view !== 'wheel') throw new RangeError('Unknown period view')
+  return view === 'wheel' ? new PeriodWheelPicker(host, options) : new PeriodPicker(host, options)
 }
