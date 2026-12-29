@@ -4,6 +4,7 @@ import { WheelMotion } from './WheelMotion.js'
 export interface WheelItem {
   readonly value: number
   readonly label: string
+  readonly numericLabel?: string
   readonly disabled?: boolean
 }
 
@@ -755,6 +756,7 @@ function wheelInputTokens(item: WheelItem): readonly string[] {
   return [...new Set([
     normalizeWheelInput(String(item.value)),
     normalizeWheelInput(item.label),
+    ...(item.numericLabel ? [normalizeWheelInput(item.numericLabel)] : []),
   ].filter(Boolean))]
 }
 
@@ -799,7 +801,8 @@ function wheelItemsEqual(left: readonly WheelItem[], right: readonly WheelItem[]
   for (let index = 0; index < left.length; index += 1) {
     const a = left[index]
     const b = right[index]
-    if (!a || !b || a.value !== b.value || a.label !== b.label || Boolean(a.disabled) !== Boolean(b.disabled)) return false
+    if (!a || !b || a.value !== b.value || a.label !== b.label || a.numericLabel !== b.numericLabel
+      || Boolean(a.disabled) !== Boolean(b.disabled)) return false
   }
   return true
 }

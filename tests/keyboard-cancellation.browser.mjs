@@ -244,3 +244,132 @@ test('rejected input without a preview leaves pending wheel motion intact', asyn
     })
   } finally { await page.close() }
 })
+
+async function mountLocalizedMonth(page, { locale = 'en-US', monthDisplay = 'long', loop = false, custom = false, bounded = false, period = false } = {}) {
+  await page.evaluate(async ({ locale, monthDisplay, loop, custom, bounded, period }) => {
+    window.typingPicker?.destroy()
+    document.querySelector('#typing-wheel-host')?.remove()
+    const { DatePicker, createPeriodPicker } = await import('./dist/index.js')
+    const host = document.body.appendChild(document.createElement('div'))
+    host.id = 'typing-wheel-host'
+    window.typingChanges = []
+    window.typingKeys = []
+    host.addEventListener('keydown', event => typingKeys.push([event.key, event.defaultPrevented, event.isTrusted]))
+    window.typingPicker = period
+      ? createPeriodPicker(host, { view: 'wheel', precision: 'month', locale, loop, value: '2026-06',
+        onChange: (value, reason) => typingChanges.push([value, reason]) })
+      : new DatePicker(host, { inline: true, locale, monthDisplay, loop, value: new Date(2026, 5, 25),
+        ...(custom ? { formatMonth: month => 'Month ' + month } : {}),
+        ...(bounded ? { minDate: new Date(2026, 4, 1), maxDate: new Date(2026, 6, 31) } : {}),
+        onChange: (value, reason) => typingChanges.push([value.toISOString(), reason]) })
+  }, { locale, monthDisplay, loop, custom, bounded, period })
+  const wheel = page.locator('#typing-wheel-host [role="listbox"][aria-label="Month"]')
+  await wheel.focus()
+  await page.clock.runFor(64)
+  return wheel
+}
+
+async function pressLocalizedDigit(page, wheel, key, cdp) {
+  if (cdp) {
+    // Playwright's US key map cannot press arbitrary localized characters.
+    // Chromium CDP supplies real trusted keydown/keyup; the other engines
+    // use their native DOM event dispatch with the same Unicode key value.
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key, unmodifiedText: key })
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key })
+  } else {
+    await wheel.evaluate((element, key) => {
+      element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    }, key)
+  }
+  await page.clock.runFor(20)
+}
+
+test('direct numeric month typing accepts locale digits independently of displayed names', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC', locale: 'en-US' })
+  try {
+    await openTypingPage(page)
+    const cdp = (process.env.BROWSER ?? 'chromium') === 'chromium' ? await page.context().newCDPSession(page) : null
+    for (const locale of ['ar-EG-u-nu-arab', 'fa-IR-u-nu-arabext', 'bn-BD-u-nu-beng', 'en-US-u-nu-deva']) {
+      const digits = await page.evaluate(locale => new Intl.NumberFormat(locale, { useGrouping: false }).format(12), locale)
+      for (const monthDisplay of ['long', 'short', 'narrow', 'numeric', '2-digit']) {
+        for (const loop of [false, true]) {
+          const wheel = await mountLocalizedMonth(page, { locale, monthDisplay, loop })
+          const before = await typingWheelState(wheel)
+          await pressLocalizedDigit(page, wheel, Array.from(digits)[0], cdp)
+          const preview = await typingWheelState(wheel)
+          assert.equal(preview.value, before.value, locale + ' / ' + monthDisplay)
+          assert.equal(preview.selected, '6')
+          assert.equal(preview.buffer, Array.from(digits)[0])
+          await pressLocalizedDigit(page, wheel, Array.from(digits)[1], cdp)
+          await page.keyboard.press('Enter')
+          await page.clock.runFor(64)
+          assert.deepEqual(await typingWheelState(wheel), {
+            value: '2026-12-25T00:00:00.000Z', centered: '12', selected: '12', active: '12', buffer: null,
+            changes: [['2026-12-25T00:00:00.000Z', 'select']],
+            keys: [...Array.from(digits, key => [key, true, Boolean(cdp)]), ['Enter', true, true]],
+          }, locale + ' / ' + monthDisplay + ' / ' + loop)
+        }
+      }
+    }
+  } finally { await page.close() }
+})
+
+test('localized month aliases follow runtime locale even when custom labels do not change', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC', locale: 'en-US' })
+  try {
+    await openTypingPage(page)
+    const cdp = (process.env.BROWSER ?? 'chromium') === 'chromium' ? await page.context().newCDPSession(page) : null
+    const locale = 'ar-EG-u-nu-arab'
+    const nextLocale = 'fa-IR-u-nu-arabext'
+    const numbers = await page.evaluate(([locale, nextLocale]) => [locale, nextLocale].map(value =>
+      [12, 9].map(number => new Intl.NumberFormat(value, { useGrouping: false }).format(number))), [locale, nextLocale])
+    const [[oldDigits], [newDigits, unavailableDigit]] = numbers
+    const type = async (wheel, digits) => {
+      for (const digit of digits) await pressLocalizedDigit(page, wheel, digit, cdp)
+      await page.keyboard.press('Enter')
+      await page.clock.runFor(64)
+    }
+    for (const loop of [false, true]) {
+      const wheel = await mountLocalizedMonth(page, { locale, custom: true, loop })
+      const labels = await wheel.locator('[role="option"]').allTextContents()
+      await type(wheel, oldDigits)
+      assert.equal((await typingWheelState(wheel)).value, '2026-12-25T00:00:00.000Z')
+      await page.evaluate(nextLocale => {
+        typingPicker.setValue(new Date(2026, 5, 25))
+        typingPicker.update({ locale: nextLocale })
+        typingChanges.length = 0
+        typingKeys.length = 0
+      }, nextLocale)
+      assert.deepEqual(await wheel.locator('[role="option"]').allTextContents(), labels)
+      if (oldDigits !== newDigits && oldDigits !== '12') {
+        await type(wheel, oldDigits)
+        assert.equal((await typingWheelState(wheel)).value, '2026-06-25T00:00:00.000Z')
+        assert.deepEqual((await typingWheelState(wheel)).changes, [])
+      }
+      await type(wheel, newDigits)
+      assert.equal((await typingWheelState(wheel)).value, '2026-12-25T00:00:00.000Z')
+      assert.deepEqual((await typingWheelState(wheel)).changes, [['2026-12-25T00:00:00.000Z', 'select']])
+
+      const bounded = await mountLocalizedMonth(page, { locale: nextLocale, loop, bounded: true })
+      await pressLocalizedDigit(page, bounded, unavailableDigit, cdp)
+      await page.clock.runFor(800)
+      const rejected = await typingWheelState(bounded)
+      assert.equal(rejected.value, '2026-06-25T00:00:00.000Z')
+      assert.deepEqual([rejected.centered, rejected.selected, rejected.active, rejected.buffer, rejected.changes],
+        ['6', '6', '6', null, []])
+      assert.deepEqual(rejected.keys, [[unavailableDigit, false, Boolean(cdp)]])
+
+      const ascii = await mountLocalizedMonth(page, { locale: nextLocale, loop })
+      await page.keyboard.press('1')
+      await page.keyboard.press('2')
+      await page.keyboard.press('Enter')
+      assert.equal((await typingWheelState(ascii)).value, '2026-12-25T00:00:00.000Z')
+
+      const period = await mountLocalizedMonth(page, { locale: nextLocale, loop, period: true })
+      await type(period, newDigits)
+      const selected = await typingWheelState(period)
+      assert.deepEqual([selected.value, selected.selected, selected.active, selected.changes],
+        ['2026-12', '12', '12', [['2026-12', 'select']]])
+    }
+  } finally { await page.close() }
+})

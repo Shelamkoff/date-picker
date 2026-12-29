@@ -580,11 +580,15 @@ export class DatePicker {
         : createMonthFormatter(view.locale, view.monthDisplay)
       const twoDigits = createNumberFormatter(view.locale, 2, false)
       const yearLabel = createNumberFormatter(view.locale, 1, false)
+      // Textual month labels still accept numbers in the widget's locale.
+      // Keep that alias separate from the label rendered in the wheel.
+      const monthNumericLabel = customMonthFormatter || (view.monthDisplay !== 'numeric' && view.monthDisplay !== '2-digit')
+        ? yearLabel : undefined
       items = {
         // Keep the wheel instances stable but do not allocate option nodes or
         // invoke formatters for parts hidden by the widget's fixed precision.
         day: view.timeOnly || view.precision !== 'day' ? [] : numberItems(snapshot.columns.days, twoDigits),
-        month: view.timeOnly || view.precision === 'year' ? [] : numberItems(snapshot.columns.months, monthLabel),
+        month: view.timeOnly || view.precision === 'year' ? [] : numberItems(snapshot.columns.months, monthLabel, monthNumericLabel),
         year: view.timeOnly ? [] : numberItems(snapshot.columns.years, yearLabel),
         hour: snapshot.options.enableTime ? numberItems(snapshot.columns.hours, twoDigits) : [],
         minute: snapshot.options.enableTime ? numberItems(snapshot.columns.minutes, twoDigits) : [],
@@ -963,8 +967,15 @@ function formatCustomMonth(
   return label
 }
 
-function numberItems(values: readonly number[], label: (value: number) => string): WheelItem[] {
-  return values.map(value => ({ value, label: label(value) }))
+function numberItems(
+  values: readonly number[],
+  label: (value: number) => string,
+  numericLabel?: (value: number) => string,
+): WheelItem[] {
+  return values.map(value => ({
+    value, label: label(value),
+    ...(numericLabel ? { numericLabel: numericLabel(value) } : {}),
+  }))
 }
 
 function hasOwn(value: object, key: PropertyKey): boolean {
