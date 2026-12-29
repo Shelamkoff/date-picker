@@ -815,3 +815,75 @@ test('native form submission excludes effectively disabled picker drafts without
     assert.deepEqual(failures, [])
   } finally { await page.close() }
 })
+
+test('native submission revalidates text normalized by an editable picker', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const rows = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const date = day => new Date(2026, 5, day)
+      const cases = [
+        { view: 'wheel', value: date(15), next: '2026-06-16' },
+        { view: 'calendar', value: date(15), next: '2026-06-16' },
+        { view: 'time', value: '09:30', next: '10:00' },
+        { view: 'period', value: '2026-06', next: '2026-07' },
+      ]
+      const result = []
+      for (const { view, value, next } of cases) {
+        for (const tree of ['light', 'closed']) {
+          for (const scenario of ['required', 'optional', 'valid', 'pattern', 'noValidate', 'formNoValidate', 'invalidBypass']) {
+            const outer = document.createElement('div')
+            document.body.append(outer)
+            const root = tree === 'closed' ? outer.attachShadow({ mode: 'closed' }) : outer
+            const form = document.createElement('form')
+            root.append(form)
+            const changes = []
+            const modelText = value => value instanceof Date ? value.toISOString().slice(0, 10) : value
+            const field = createDatePickerInput(form, {
+              view, value, format: 'iso', name: 'pick', onChange: (value, reason) => changes.push([modelText(value), reason]),
+            })
+            const initial = modelText(field.value)
+            const submitter = document.createElement('button')
+            submitter.type = 'submit'
+            form.append(submitter)
+            const submissions = []
+            form.addEventListener('submit', event => {
+              submissions.push({ prevented: event.defaultPrevented, text: new FormData(form).get('pick'), valid: field.input.validity.valid })
+              event.preventDefault()
+            })
+            try {
+              field.input.required = scenario !== 'optional'
+              if (scenario === 'pattern') field.input.pattern = ' .*'
+              if (scenario === 'noValidate' || scenario === 'invalidBypass') form.noValidate = true
+              if (scenario === 'formNoValidate') submitter.formNoValidate = true
+              field.input.value = scenario === 'valid' || scenario === 'pattern' ? ` ${next} `
+                : scenario === 'invalidBypass' ? 'invalid' : '   '
+              const before = field.input.validity.valid
+              form.requestSubmit(submitter)
+              result.push({ view, tree, scenario, initial, next, before, submissions,
+                text: field.input.value, value: modelText(field.value), valid: field.input.validity.valid, changes })
+            } finally { field.destroy(); outer.remove() }
+          }
+        }
+      }
+      return result
+    })
+    assert.equal(rows.length, 56)
+    for (const row of rows) {
+      const { view, tree, scenario, initial, next } = row
+      const label = `${view}/${tree}/${scenario}`
+      const typedValue = scenario === 'valid' || scenario === 'pattern'
+      const invalid = scenario === 'invalidBypass'
+      const valid = scenario === 'optional' || scenario === 'valid'
+      const prevented = scenario === 'required' || scenario === 'pattern' || invalid
+      const text = typedValue ? next : invalid ? 'invalid' : ''
+      assert.deepEqual({ before: row.before, text: row.text, value: row.value, valid: row.valid,
+        changes: row.changes, submissions: row.submissions }, {
+        before: true, text, value: typedValue ? next : invalid ? initial : null, valid,
+        changes: invalid ? [] : [[typedValue ? next : null, typedValue ? 'input' : 'clear']],
+        submissions: [{ prevented, text, valid }],
+      }, label)
+    }
+  } finally { await page.close() }
+})

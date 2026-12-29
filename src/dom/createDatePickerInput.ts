@@ -281,9 +281,19 @@ function mountInput<Value>(host: HTMLElement, options: {
   }, listen)
   const outside = (_event: Event, inside: boolean) => { if (!destroyed && !inside) { commit(); close() } }
   const submit = (event: Event) => {
-    if (event.defaultPrevented || event.target !== input.form || destroyed) return
-    try { if (!commit()) { event.preventDefault(); input.reportValidity() } }
-    catch (error) { event.preventDefault(); throw error }
+    const form = input.form
+    if (!form || event.defaultPrevented || event.target !== form || destroyed) return
+    const submitter = (event as SubmitEvent).submitter
+    const validate = !form.noValidate && !(submitter && 'formNoValidate' in submitter && submitter.formNoValidate)
+    try {
+      const accepted = commit()
+      // Native validation saw the raw text before submit. Committing that
+      // draft can normalize it to a value that violates a native constraint.
+      if (!accepted || (validate && !destroyed && input.form === form && input.willValidate && !input.validity.valid)) {
+        event.preventDefault()
+        input.reportValidity()
+      }
+    } catch (error) { event.preventDefault(); throw error }
   }
   const reset = (event: Event) => {
     const form = input.form
