@@ -92,3 +92,33 @@ test('pasted date lists with long whitespace do not stall the input parser', asy
     assert.equal(parseSelectionText('2024-02-28' + padding + 'invalid', 'iso', 'range'), undefined)
   `], { timeout: 5000 })
 })
+
+test('editable bounds validate and clone the first values returned by accessors', async () => {
+  const { resolveDateTextBounds } = await import('../dist/core/index.js')
+  const min = new Date(2026, 4, 5)
+  const max = new Date(2026, 4, 9)
+  let reads = 0
+  const result = resolveDateTextBounds({
+    get minDate() { return ++reads === 1 ? min : null },
+    get maxDate() { return max },
+    label: 'period',
+  })
+  assert.equal(result.minDate.getTime(), min.getTime())
+  assert.notEqual(result.minDate, min)
+  assert.equal(result.label, 'period')
+  assert.equal(reads, 1)
+})
+
+test('editable bounds are captured before copying other option values', async () => {
+  const { resolveDateTextBounds } = await import('../dist/core/index.js')
+  const label = Symbol('label')
+  const source = Object.create({ minDate: new Date(2026, 4, 5) })
+  Object.defineProperty(source, label, {
+    enumerable: true,
+    get() { this.minDate.setDate(1); return 'period' },
+  })
+  const result = resolveDateTextBounds(source)
+  assert.equal(result[label], 'period')
+  assert.equal(result.minDate.getDate(), 5)
+  assert.equal(source.minDate.getDate(), 1)
+})

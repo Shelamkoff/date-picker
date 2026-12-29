@@ -167,27 +167,32 @@ function positiveInteger(value: number, name: string): number {
 }
 
 function resolveOptions(input: CalendarSelectionOptions, previous?: ResolvedOptions): ResolvedOptions {
-  const minimum = input.minDate === undefined ? previous?.minDate ?? null : input.minDate
-  const maximum = input.maxDate === undefined ? previous?.maxDate ?? null : input.maxDate
+  // Read each supplied accessor once. Only undefined inherits an earlier
+  // constraint, while null explicitly clears it.
+  const {
+    minDate: minimum = previous?.minDate ?? null,
+    maxDate: maximum = previous?.maxDate ?? null,
+  } = input
   if (minimum !== null && !isValidDate(minimum)) throw new RangeError('minDate must be a valid Date or null')
   if (maximum !== null && !isValidDate(maximum)) throw new RangeError('maxDate must be a valid Date or null')
   const minDate = minimum ? cloneDate(minimum) : null
   const maxDate = maximum ? cloneDate(maximum) : null
   if (minDate && maxDate && dayNumber(minDate) > dayNumber(maxDate)) throw new RangeError('minDate is after maxDate')
-  const disabledDate = input.disabledDate === undefined ? previous?.disabledDate ?? null : input.disabledDate
+  const { disabledDate = previous?.disabledDate ?? null } = input
   if (disabledDate !== null && typeof disabledDate !== 'function') throw new TypeError('disabledDate must be a function or null')
-  const maxSelections = input.maxSelections === undefined ? previous?.maxSelections ?? null : input.maxSelections
+  const { maxSelections = previous?.maxSelections ?? null } = input
   if (maxSelections !== null) positiveInteger(maxSelections, 'maxSelections')
   const minRangeDays = positiveInteger(input.minRangeDays ?? previous?.minRangeDays ?? 1, 'minRangeDays')
-  const maxRangeDays = input.maxRangeDays === undefined ? previous?.maxRangeDays ?? null : input.maxRangeDays
+  const { maxRangeDays = previous?.maxRangeDays ?? null } = input
   if (maxRangeDays !== null && positiveInteger(maxRangeDays, 'maxRangeDays') < minRangeDays) {
     throw new RangeError('maxRangeDays must be at least minRangeDays')
   }
-  const rangeValidationBudget = input.rangeValidationBudget === undefined ? previous?.rangeValidationBudget ?? null : input.rangeValidationBudget
+  const { rangeValidationBudget = previous?.rangeValidationBudget ?? null } = input
   if (rangeValidationBudget !== null) positiveInteger(rangeValidationBudget, 'rangeValidationBudget')
   const weekStartsOn = input.weekStartsOn ?? previous?.weekStartsOn ?? 1
   if (!Number.isInteger(weekStartsOn) || weekStartsOn < 0 || weekStartsOn > 6) throw new RangeError('weekStartsOn must be 0…6')
-  const now = input.now === undefined ? previous?.now ?? (() => new Date()) : input.now ?? (() => new Date())
+  const { now: clock = previous?.now } = input
+  const now = clock ?? (() => new Date())
   if (typeof now !== 'function') throw new TypeError('now must be a function or null')
   return {
     minDate, maxDate,
@@ -431,7 +436,8 @@ export class CalendarSelectionController {
     state?: { readonly value: CalendarSelectionValue },
   ): void {
     this.#assertMutationAllowed()
-    if (options.mode !== undefined && options.mode !== this.mode) throw new RangeError('Cannot change selection mode of an existing picker')
+    const mode = options.mode
+    if (mode !== undefined && mode !== this.mode) throw new RangeError('Cannot change selection mode of an existing picker')
     const resolved = resolveOptions(options, this.#options)
     // Validate the selection AND the resulting visible month before announcing
     // the update. A disabledDate/now callback can throw while rendering even

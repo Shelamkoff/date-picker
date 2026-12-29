@@ -87,9 +87,8 @@ function resolveConfiguration(
   const enableTime = patch.enableTime ?? previous?.enableTime ?? DEFAULT_OPTIONS.enableTime
   const minDate = resolveDateOption(patch.minDate, previous?.minDate, 'minDate')
   const maxDate = resolveDateOption(patch.maxDate, previous?.maxDate, 'maxDate')
-  const now = patch.now !== undefined
-    ? patch.now ?? (() => new Date())
-    : previous?.now ?? (() => new Date())
+  const { now: clock = previous?.now } = patch
+  const now = clock ?? (() => new Date())
   if (typeof now !== 'function') throw new TypeError('now must be a function or null')
 
   const options: ResolvedDatePickerOptions = {

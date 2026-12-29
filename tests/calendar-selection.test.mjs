@@ -336,3 +336,38 @@ test('range validation cannot change the pending end date through a caller refer
   picker.setValue({ start: date(2026, 4, 2), end })
   assert.deepEqual(day(picker.value.end), [2026, 4, 4])
 })
+
+test('calendar configuration applies one snapshot of accessor-backed constraints', () => {
+  let minReads = 0
+  let maxReads = 0
+  const picker = new CalendarSelectionController({
+    get minDate() { return ++minReads === 1 ? date(2026, 5, 5) : null },
+    get maxDate() { return ++maxReads === 1 ? date(2026, 5, 9) : null },
+  })
+  assert.equal(picker.isSelectable(date(2026, 5, 4)), false)
+  assert.equal(picker.isSelectable(date(2026, 5, 10)), false)
+  assert.equal(picker.isSelectable(date(2026, 5, 7)), true)
+  assert.deepEqual([minReads, maxReads], [1, 1])
+})
+
+test('updating the calendar does not reread a one-shot predicate or selection limit', () => {
+  const picker = new CalendarSelectionController({ mode: 'multiple' })
+  const results = [1, null]
+  const predicates = [date => date.getDate() === 10, null]
+  picker.update({
+    get maxSelections() { return results.shift() },
+    get disabledDate() { return predicates.shift() },
+  })
+  assert.equal(picker.select(date(2026, 5, 10)), false)
+  assert.equal(picker.select(date(2026, 5, 11)), true)
+  assert.equal(picker.select(date(2026, 5, 12)), false)
+})
+
+test('calendar snapshots date limits before a later option can mutate them', () => {
+  const minimum = date(2026, 5, 5)
+  const picker = new CalendarSelectionController({
+    minDate: minimum,
+    get disabledDate() { minimum.setDate(1); return null },
+  })
+  assert.equal(picker.isSelectable(date(2026, 5, 4)), false)
+})

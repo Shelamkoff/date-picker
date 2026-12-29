@@ -84,18 +84,27 @@ export function resolveDateTextBounds<T extends { readonly minDate?: Date | null
   const lower = yearInterval(0, enableTime)?.[0]
   const upper = yearInterval(9999, enableTime)?.[1]
   if (!lower || !upper) throw new RangeError('Text date domain is not representable')
-  if (options.minDate != null && !isValidDate(options.minDate)) throw new RangeError('Invalid minDate')
-  if (options.maxDate != null && !isValidDate(options.maxDate)) throw new RangeError('Invalid maxDate')
-  const minDate = options.minDate && options.minDate > lower ? cloneDate(options.minDate) : lower
-  const maxDate = options.maxDate && options.maxDate < upper ? cloneDate(options.maxDate) : upper
+  const { minDate: minimum, maxDate: maximum } = options
+  if (minimum != null && !isValidDate(minimum)) throw new RangeError('Invalid minDate')
+  if (maximum != null && !isValidDate(maximum)) throw new RangeError('Invalid maxDate')
+  const minDate = minimum && minimum > lower ? cloneDate(minimum) : lower
+  const maxDate = maximum && maximum < upper ? cloneDate(maximum) : upper
+  function bounded(minDate: Date, maxDate: Date) {
+    // Match object spread, including symbol keys, without reading either
+    // date twice or letting another getter mutate a not-yet-cloned limit.
+    const keys = Reflect.ownKeys(options).filter(key => key !== 'minDate' && key !== 'maxDate'
+      && Object.prototype.propertyIsEnumerable.call(options, key))
+    const other = Object.fromEntries(keys.map(key => [key, Reflect.get(options, key)]))
+    return { ...other, minDate, maxDate } as T & { minDate: Date; maxDate: Date }
+  }
   if (minDate > maxDate) {
     // The date-only upper bound is the first valid instant of its day.
     // Later times on that same day still leave one selectable date.
     if (!enableTime && startOfDay(minDate).getTime() === startOfDay(maxDate).getTime()) {
       const day = startOfDay(minDate)
-      return { ...options, minDate: day, maxDate: cloneDate(day) }
+      return bounded(day, cloneDate(day))
     }
     throw new RangeError('Date bounds are outside the text date domain')
   }
-  return { ...options, minDate, maxDate }
+  return bounded(minDate, maxDate)
 }

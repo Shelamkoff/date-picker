@@ -259,3 +259,11 @@ test('a configuration with a missing value cannot commit the draft or replace bo
   assert.deepEqual(controller.snapshot, before)
   assert.deepEqual(events, [])
 })
+
+test('wheel configuration reads the clock option once per update', () => {
+  const picker = new DatePickerController()
+  let reads = 0
+  picker.setOptions({ get now() { return ++reads === 1 ? () => new Date(2024, 4, 1) : () => new Date(2025, 4, 1) } })
+  assert.equal(picker.selectNow().getFullYear(), 2024)
+  assert.equal(reads, 1)
+})
