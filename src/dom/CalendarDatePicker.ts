@@ -293,6 +293,7 @@ export class CalendarDatePicker {
   #footerClear: HTMLButtonElement
   #footer: HTMLDivElement
   #open = false
+  #openGeneration = 0
   #destroyed = false
   #focusedDay: number | null = null
   #hoverDate: Date | null = null
@@ -498,6 +499,7 @@ export class CalendarDatePicker {
       this.#clearFocusCheck()
       if (this.#destroyed || revision !== this.#mutationRevision) return
       this.#open = true
+      this.#openGeneration++
       this.#focusedDay = null
       try {
         if (!this.#render(undefined, revision)) return
@@ -558,8 +560,9 @@ export class CalendarDatePicker {
     this.#assertAlive()
     if (this.#view.disabled || this.#view.readOnly) return
     if (!this.#applyModelAction(model => model.selectToday(), { clearHover: true })) return
+    const generation = this.#openGeneration
     this.#publishChange('today')
-    this.#closeAfterSelection()
+    this.#closeAfterSelection(generation)
   }
   destroy(): void {
     if (this.#destroyed) return
@@ -607,8 +610,10 @@ export class CalendarDatePicker {
       }))
     }
   }
-  #closeAfterSelection(): void {
-    if (this.#destroyed) return
+  #closeAfterSelection(generation: number): void {
+    // Change callbacks and DOM event subscribers may close and open a new
+    // popup. Automatic dismissal belongs only to the selection's lifetime.
+    if (this.#destroyed || !this.#open || this.#openGeneration !== generation) return
     const shouldClose = this.#view.closeOnSelect ?? (this.mode !== 'multiple')
     if (shouldClose && !this.#model.isRangePending && !this.#view.inline) {
       const active = this.#activeElement()
@@ -616,7 +621,7 @@ export class CalendarDatePicker {
       this.close()
       // Integrations often focus the next form field in their change callback.
       // Restore the trigger only while focus still belongs to this widget.
-      if (restoreFocus && !this.#view.disabled) this.#trigger.focus()
+      if (restoreFocus && !this.#destroyed && !this.#open && this.#openGeneration === generation && !this.#view.disabled) this.#trigger.focus()
     }
   }
 
@@ -708,8 +713,9 @@ export class CalendarDatePicker {
       if (this.#nextGrid.getClientRects().length && !button.classList.contains('is-outside')) model.setMonth(year, month)
       return true
     }, { focusedDay: day, clearHover: true })) return
+    const generation = this.#openGeneration
     this.#publishChange('select')
-    this.#closeAfterSelection()
+    this.#closeAfterSelection(generation)
   }
   #dayButton(target: EventTarget | null): HTMLButtonElement | null {
     if (!target || typeof target !== 'object' || !('closest' in target)) return null
