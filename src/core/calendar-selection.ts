@@ -212,6 +212,7 @@ export class CalendarSelectionController {
   readonly #notifications = new ListenerQueue<CalendarSelectionListener, CalendarSelectionEvent>((listener, pending) => {
     listener(pending.type === 'change' ? { ...pending, value: cloneValue(pending.value) } : { ...pending })
   })
+  #timeZone = currentTimeZoneState().key
   #evaluating = false
   #validatedCivilRange: { zone: string; first: number; last: number } | null = null
 
@@ -233,11 +234,25 @@ export class CalendarSelectionController {
     this.#setMonth(this.#year, this.#month)
   }
 
-  get value(): CalendarSelectionValue { return cloneValue(this.#value) }
+  #syncTimeZone(): void {
+    const zone = currentTimeZoneState().key
+    if (zone === this.#timeZone) return
+    // Refresh structural constraints, but never execute an application predicate
+    // just because a consumer read the value. update() explicitly rechecks it.
+    this.#value = this.#revalidateValue(false)
+    this.#hoverDay = null
+    this.#timeZone = zone
+  }
+
+  get value(): CalendarSelectionValue {
+    this.#syncTimeZone()
+    return cloneValue(this.#value)
+  }
   get year(): number { return this.#year }
   get month(): number { return this.#month }
   get weekStartsOn(): number { return this.#options.weekStartsOn }
   get isRangePending(): boolean {
+    this.#syncTimeZone()
     if (this.mode !== 'range') return false
     const range = this.#value as CalendarRange
     return range.start !== null && range.end === null
@@ -280,12 +295,12 @@ export class CalendarSelectionController {
     return (value as CalendarRange).start
   }
 
-  #selectable(ordinal: number): Date | null {
+  #selectable(ordinal: number, checkPredicate = true): Date | null {
     const { minDate, maxDate } = this.#options
     if (minDate && ordinal < dayNumber(minDate)) return null
     if (maxDate && ordinal > dayNumber(maxDate)) return null
     const date = localDay(ordinal)
-    if (!date || this.#isDisabled(date)) return null
+    if (!date || (checkPredicate && this.#isDisabled(date))) return null
     return date
   }
 
@@ -295,6 +310,7 @@ export class CalendarSelectionController {
   }
 
   canSelectToday(): boolean {
+    this.#syncTimeZone()
     const today = this.#readNow()
     if (!this.isSelectable(today)) return false
     const ordinal = dayNumber(today)
@@ -312,19 +328,19 @@ export class CalendarSelectionController {
     return true
   }
 
-  #rangeAllowed(start: number, end: number): boolean {
+  #rangeAllowed(start: number, end: number, checkPredicate = true): boolean {
     const first = Math.min(start, end)
     const last = Math.max(start, end)
     const length = last - first + 1
     if ((this.#options.rangeValidationBudget !== null && length > this.#options.rangeValidationBudget) || length < this.#options.minRangeDays
       || (this.#options.maxRangeDays !== null && length > this.#options.maxRangeDays)) return false
-    if (!this.#selectable(first) || !this.#selectable(last)) return false
+    if (!this.#selectable(first, checkPredicate) || !this.#selectable(last, checkPredicate)) return false
     // Endpoints already establish the inclusive bounds. Interior days still
     // need checking: timezone transitions can skip an entire local date, and
     // an opaque disabledDate predicate may exclude any day in the interval.
     // Without a predicate, avoid constructing and normalizing each selection.
     // The optional validation budget can bound this linear work independently of maxRangeDays.
-    if (this.#options.disabledDate) {
+    if (checkPredicate && this.#options.disabledDate) {
       // Predicates may be dynamic; never reuse their results across actions.
       for (let n = first + 1; n < last; n += 1) {
         const date = localDay(n)
@@ -359,13 +375,13 @@ export class CalendarSelectionController {
     return true
   }
 
-  #normalizeValue(value: CalendarSelectionValue): CalendarSelectionValue {
+  #normalizeValue(value: CalendarSelectionValue, checkPredicate = true): CalendarSelectionValue {
     const ordinal = (date: Date): number => {
       if (!isValidDate(date)) throw new RangeError('Selection contains an invalid Date')
       return dayNumber(date)
     }
     const normalize = (day: number): Date => {
-      const normalized = this.#selectable(day)
+      const normalized = this.#selectable(day, checkPredicate)
       if (!normalized) throw new UnavailableSelectionError('Selection contains a disabled or out-of-bounds date')
       return normalized
     }
@@ -397,12 +413,21 @@ export class CalendarSelectionController {
     const start = normalize(first)
     if (last === null) return { start, end: null }
     const end = normalize(last)
-    if (!this.#rangeAllowed(first, last)) throw new UnavailableSelectionError('Invalid date range')
+    if (!this.#rangeAllowed(first, last, checkPredicate)) throw new UnavailableSelectionError('Invalid date range')
     return first <= last ? { start, end } : { start: end, end: start }
+  }
+
+  #revalidateValue(checkPredicate = true): CalendarSelectionValue {
+    try { return this.#normalizeValue(this.#value, checkPredicate) }
+    catch (error) {
+      if (!(error instanceof UnavailableSelectionError)) throw error
+      return emptyValue(this.mode)
+    }
   }
 
   setValue(value: CalendarSelectionValue): void {
     this.#assertMutationAllowed()
+    this.#syncTimeZone()
     const next = this.#normalizeValue(value)
     if (matches(next, this.#value, this.mode)) return
     this.#commitValue(next, this.#firstValue(next))
@@ -443,23 +468,19 @@ export class CalendarSelectionController {
     // the update. A disabledDate/now callback can throw while rendering even
     // when the picker has no current selection.
     const previousOptions = this.#options
+    const previousTimeZone = this.#timeZone
     const previousValue = this.#value
     const previousYear = this.#year
     const previousMonth = this.#month
     const previousHover = this.#hoverDay
     try {
       this.#options = resolved
+      this.#timeZone = currentTimeZoneState().key
       let next: CalendarSelectionValue
       if (state !== undefined) {
         next = this.#normalizeValue(state.value)
       }
-      else {
-        try { next = this.#normalizeValue(this.#value) }
-        catch (error) {
-          if (!(error instanceof UnavailableSelectionError)) throw error
-          next = emptyValue(this.mode)
-        }
-      }
+      else next = this.#revalidateValue()
       this.#value = next
       this.#hoverDay = null
       if (state !== undefined) {
@@ -475,6 +496,7 @@ export class CalendarSelectionController {
     }
     catch (error) {
       this.#options = previousOptions
+      this.#timeZone = previousTimeZone
       this.#value = previousValue
       this.#year = previousYear
       this.#month = previousMonth
@@ -542,6 +564,7 @@ export class CalendarSelectionController {
 
   select(date: Date, reason: CalendarChangeReason = 'select'): boolean {
     this.#assertMutationAllowed()
+    this.#syncTimeZone()
     if (!isValidDate(date)) return false
     const ordinal = dayNumber(date)
     const normalized = this.#selectable(ordinal)
@@ -580,6 +603,7 @@ export class CalendarSelectionController {
 
   clear(): boolean {
     this.#assertMutationAllowed()
+    this.#syncTimeZone()
     const empty = emptyValue(this.mode)
     if (matches(this.#value, empty, this.mode)) return false
     this.#commitValue(empty, null)
@@ -589,6 +613,7 @@ export class CalendarSelectionController {
 
   hover(date: Date | null): void {
     this.#assertMutationAllowed()
+    this.#syncTimeZone()
     const range = this.mode === 'range' ? this.#value as CalendarRange : null
     const ordinal = range?.start && !range.end && date && isValidDate(date) ? dayNumber(date) : null
     const next = ordinal !== null && this.#rangeAllowed(dayNumber(range!.start!), ordinal) ? ordinal : null
@@ -602,6 +627,7 @@ export class CalendarSelectionController {
 
   /** Return an adjacent month snapshot without mutating the viewed month or selection. */
   getMonth(offset = 0): CalendarMonth {
+    this.#syncTimeZone()
     if (!Number.isSafeInteger(offset)) throw new RangeError('Month offset must be a safe integer')
     const { year, month } = offset === 0
       ? { year: this.#year, month: this.#month }
