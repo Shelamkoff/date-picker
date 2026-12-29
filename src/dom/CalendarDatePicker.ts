@@ -99,7 +99,7 @@ interface PeriodNavigation {
 interface CalendarLabels {
   readonly full: readonly string[]
   readonly compact: readonly string[]
-  readonly date: Intl.DateTimeFormat
+  readonly date: (value: Date) => string
 }
 
 // Reuse immutable label data per widget. No global, unbounded locale cache.
@@ -112,10 +112,22 @@ function createCalendarLabels(locale: string): CalendarLabels {
   const full = weekdays.map(date => short.format(date))
   const twoLetters = full.map(label => Array.from(label).slice(0, 2).join(''))
   const narrowLabels = weekdays.map(date => narrow.format(date))
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: 'full', calendar: 'gregory', timeZone: 'UTC' })
+  let beforeEra: Intl.DateTimeFormat | undefined
   return {
     full,
     compact: new Set(narrowLabels).size > new Set(twoLetters).size ? narrowLabels : twoLetters,
-    date: new Intl.DateTimeFormat(locale, { dateStyle: 'full', calendar: 'gregory', timeZone: 'UTC' }),
+    date: value => {
+      if (value.getUTCFullYear() > 0) return date.format(value)
+      // A Gregorian year-of-era without its era misidentifies astronomical
+      // year 0 and earlier. dateStyle cannot be combined with era, so use
+      // explicit full-date components only when a BCE day is rendered.
+      beforeEra ??= new Intl.DateTimeFormat(locale, {
+        calendar: 'gregory', timeZone: 'UTC', weekday: 'long', month: 'long',
+        day: 'numeric', year: 'numeric', era: 'short',
+      })
+      return beforeEra.format(value)
+    },
   }
 }
 
@@ -1111,7 +1123,7 @@ export class CalendarDatePicker {
     grid.replaceChildren(fragment)
   }
 
-  #renderDay(day: CalendarDay, formatter: Intl.DateTimeFormat, numberLabel: (value: number) => string): HTMLElement {
+  #renderDay(day: CalendarDay, formatter: (date: Date) => string, numberLabel: (value: number) => string): HTMLElement {
     const cell = this.#document.createElement('div')
     cell.className = 'sdp-calendar__cell'
     cell.setAttribute('role', 'gridcell')
@@ -1144,7 +1156,7 @@ export class CalendarDatePicker {
       // representable dates where the UTC carrier may itself overflow.
       const nominal = new Date(0)
       nominal.setUTCFullYear(day.year, day.month - 1, day.day)
-      if (Number.isFinite(nominal.getTime())) element.setAttribute('aria-label', formatter.format(nominal))
+      if (Number.isFinite(nominal.getTime())) element.setAttribute('aria-label', formatter(nominal))
       else element.setAttribute('aria-label', `${day.year}-${String(day.month).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`)
     }
     cell.append(element)

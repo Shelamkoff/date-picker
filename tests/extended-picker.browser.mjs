@@ -190,3 +190,53 @@ test('time construction uses the first value supplied by an option accessor', as
   })
   assert.deepEqual(result, { value: '09:30', reads: 1 })
 })
+
+test('Gregorian calendar day names include the era for year zero and earlier', async () => {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 }, timezoneId: 'Asia/Tokyo' })
+  try {
+    await page.goto(url)
+    await page.evaluate(async () => {
+      const { CalendarDatePicker, civilDayNumber, localDate } = await import('./dist/index.js')
+      const host = document.createElement('div')
+      host.id = 'calendar-era-test'
+      host.style.width = '340px'
+      document.body.prepend(host)
+      const changes = []
+      const picker = new CalendarDatePicker(host, {
+        inline: true, locale: 'en-US', value: localDate(-42, 5, 15, 12),
+        minDate: localDate(-43, 0, 1), maxDate: localDate(2026, 11, 31),
+        onChange(value, reason) { changes.push([value.getFullYear(), value.getMonth() + 1, value.getDate(), reason]) },
+      })
+      window.calendarEra = { host, picker, changes, localDate, civilDayNumber }
+    })
+    const host = page.locator('#calendar-era-test')
+    for (const locale of ['en-US', 'de-DE', 'ja-JP', 'ar-EG', 'th-TH', 'fa-IR']) {
+      await page.evaluate(locale => window.calendarEra.picker.update({ locale }), locale)
+      for (const year of [-42, 0, 1, 2026]) {
+        const { ordinal, name } = await page.evaluate(({ locale, year }) => {
+          const { picker, localDate, civilDayNumber } = window.calendarEra
+          picker.setValue(localDate(year, 5, 15, 12))
+          const date = new Date(0)
+          date.setUTCFullYear(year, 5, 16)
+          const common = { calendar: 'gregory', timeZone: 'UTC' }
+          const format = year <= 0
+            ? { ...common, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', era: 'short' }
+            : { ...common, dateStyle: 'full' }
+          return { ordinal: civilDayNumber(year, 6, 16), name: new Intl.DateTimeFormat(locale, format).format(date) }
+        }, { locale, year })
+        const day = host.locator(`button[data-day-ordinal="${ordinal}"]`)
+        await expect(day, `${locale}, year ${year}`).toHaveAccessibleName(name)
+        await day.focus()
+        await page.keyboard.press('Enter')
+        assert.deepEqual(await page.evaluate(() => {
+          const { picker, changes } = window.calendarEra
+          const selected = picker.value
+          return { date: [selected.getFullYear(), selected.getMonth()+1, selected.getDate()], changes: changes.splice(0) }
+        }), { date: [year, 6, 16], changes: [[year, 6, 16, 'select']] })
+      }
+    }
+  } finally {
+    await page.evaluate(() => { window.calendarEra?.picker.destroy(); window.calendarEra?.host.remove() })
+    await page.close()
+  }
+})
