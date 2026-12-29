@@ -136,6 +136,43 @@ const SELECTION_OPTION_KEYS = [
   'maxRangeDays', 'rangeValidationBudget', 'weekStartsOn', 'fixedWeeks', 'now',
 ] as const
 
+const CALENDAR_OPTION_KEYS = [
+  'value', ...SELECTION_OPTION_KEYS,
+  'locale', 'inline', 'disabled', 'readOnly', 'clearable', 'showToday', 'showOutsideDays',
+  'showWeekNumbers', 'months', 'closeOnSelect', 'placeholder', 'pickerLabel', 'clearLabel',
+  'todayLabel', 'previousMonthLabel', 'nextMonthLabel', 'monthYearNavigation', 'monthLabel',
+  'yearLabel', 'backToCalendarLabel', 'previousYearLabel', 'nextYearLabel', 'previousYearsLabel',
+  'nextYearsLabel', 'formatValue', 'onChange',
+] as const satisfies readonly (keyof CalendarDatePickerOptions)[]
+
+function captureSelectionValue(value: unknown): unknown {
+  const copyDate = (date: unknown) => isValidDate(date) ? cloneDate(date) : date
+  if (isValidDate(value)) return cloneDate(value)
+  if (Array.isArray(value)) return Array.from(value, copyDate)
+  if (value && typeof value === 'object' && 'start' in value && 'end' in value) {
+    // Capture each date before another accessor can mutate its caller-owned value.
+    const start = copyDate(value.start)
+    const end = copyDate(value.end)
+    return { start, end }
+  }
+  return value
+}
+
+// The live model, prepared render and subsequent updates must use the same
+// structural option values. Keep missing keys absent and retain null/undefined.
+function captureOptions(options: CalendarDatePickerOptions): CalendarDatePickerOptions {
+  const snapshot: CalendarDatePickerOptions = {}
+  for (const key of CALENDAR_OPTION_KEYS) {
+    if (!(key in options)) continue
+    const value = options[key]
+    Object.assign(snapshot, {
+      [key]: key === 'value' ? captureSelectionValue(value)
+        : (key === 'minDate' || key === 'maxDate') && isValidDate(value) ? cloneDate(value) : value,
+    })
+  }
+  return snapshot
+}
+
 function mergeSelectionOptions(previous: CalendarSelectionOptions, patch: CalendarSelectionOptions): CalendarSelectionOptions {
   const result: Record<string, unknown> = {}
   for (const key of SELECTION_OPTION_KEYS) {
@@ -278,6 +315,7 @@ export class CalendarDatePicker {
     if (!document || typeof host.append !== 'function') throw new TypeError('CalendarDatePicker requires an HTMLElement host')
     this.host = host
     this.#document = document
+    options = captureOptions(options)
     this.#view = resolveView(options)
     this.#explicitWeekStart = options.weekStartsOn !== undefined
     this.#selectionOptions = mergeSelectionOptions({}, {
@@ -419,6 +457,8 @@ export class CalendarDatePicker {
   update(options: Partial<CalendarDatePickerOptions>): void {
     this.#assertAlive()
     this.#mutate(revision => {
+      options = captureOptions(options)
+      if (this.#destroyed || revision !== this.#mutationRevision) return
       const nextView = resolveView(options, this.#view)
       if (nextView.inline !== this.#view.inline) throw new RangeError('inline cannot be changed after construction')
       const selectionOptions: CalendarSelectionOptions = { ...options,

@@ -416,3 +416,233 @@ test('TimePicker option capture preserves nested mutations, failed validation an
     })
   } finally { await page.close() }
 })
+
+test('CalendarDatePicker accepts structural inherited calendar options in every selection mode', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const date = day => new Date(2026, 6, day)
+      const valueDays = value => value instanceof Date ? [value.getDate()]
+        : Array.isArray(value) ? value.map(day => day.getDate())
+        : value?.start ? [value.start.getDate(), ...(value.end ? [value.end.getDate()] : [])] : []
+      const results = []
+      for (const mode of ['single', 'range', 'multiple']) {
+        const value = mode === 'single' ? date(15) : mode === 'range' ? { start: date(15), end: date(17) } : [date(15), date(17)]
+        const reads = {}
+        let receiverOK = true
+        const prototype = {}
+        const options = Object.create(prototype)
+        for (const [key, setting] of Object.entries({ mode, value, minDate: date(5), maxDate: date(19), inline: true,
+          weekStartsOn: 0, formatValue: selected => valueDays(selected).join(':') })) {
+          Object.defineProperty(prototype, key, {
+            get() { receiverOK &&= this === options; reads[key] = (reads[key] ?? 0) + 1; return setting },
+          })
+        }
+        const read = picker => ({
+          mode: picker.mode, value: valueDays(picker.value), weekStartsOn: picker.snapshot.weekStartsOn,
+          shown: picker.element.querySelector('.sdp-datepicker__value').textContent,
+          allowed: [4, 5, 19, 20].map(day => !picker.element.querySelector(
+            `[data-day-ordinal="${civilDayNumber(2026, 7, day)}"]`).disabled),
+        })
+        let picker, control
+        try {
+          picker = new CalendarDatePicker(host, options)
+          control = new CalendarDatePicker(host, { mode, value, minDate: date(5), maxDate: date(19), inline: true,
+            weekStartsOn: 0, formatValue: selected => valueDays(selected).join(':') })
+          const initial = read(picker), plain = read(control)
+          const changes = []
+          const patch = Object.create({
+            get minDate() { receiverOK &&= this === patch; reads.patchMin = (reads.patchMin ?? 0) + 1; return date(4) },
+            get maxDate() { receiverOK &&= this === patch; reads.patchMax = (reads.patchMax ?? 0) + 1; return date(20) },
+            get onChange() { receiverOK &&= this === patch; reads.handler = (reads.handler ?? 0) + 1; return (value, reason) => changes.push([valueDays(value), reason]) },
+          })
+          picker.update(patch)
+          const updated = read(picker)
+          picker.clear()
+          results.push({ mode, initial, plain, updated, reads, changes, receiverOK, error: null })
+        } catch (error) {
+          results.push({ mode, error: error.message, reads, receiverOK })
+        } finally { picker?.destroy(); control?.destroy() }
+      }
+      host.remove()
+      return results
+    })
+    for (const row of result) {
+      const value = row.mode === 'single' ? [15] : [15, 17]
+      const expected = { mode: row.mode, value, weekStartsOn: 0, shown: value.join(':'), allowed: [false, true, true, false] }
+      assert.deepEqual(row, {
+        mode: row.mode, initial: expected, plain: expected, updated: { ...expected, allowed: [true, true, true, true] },
+        reads: { mode: 1, value: 1, minDate: 1, maxDate: 1, inline: 1, weekStartsOn: 1, formatValue: 1,
+          patchMin: 1, patchMax: 1, handler: 1 }, changes: [[[], 'clear']], receiverOK: true, error: null,
+      })
+    }
+  } finally { await page.close() }
+})
+
+test('CalendarDatePicker uses one captured value and one-shot callbacks for model, selection and trigger', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const date = day => new Date(2026, 6, day)
+      const changes = [], events = []
+      host.addEventListener('date-picker-change', event => events.push(event.detail.reason))
+      const reads = { constructor: 0, value: 0, format: 0, handler: 0 }
+      const picker = new CalendarDatePicker(host, { inline: true,
+        get value() { return date(14 + ++reads.constructor) } })
+      const state = () => ({
+        value: picker.value?.getDate() ?? null,
+        shown: picker.element.querySelector('.sdp-datepicker__value').textContent,
+        selected: picker.snapshot.days.filter(day => day.selected).map(day => day.day),
+        dom: [...picker.element.querySelectorAll('.sdp-calendar__day.is-selected:not(.is-outside)')].map(day => Number(day.textContent)),
+        day4Disabled: picker.element.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 7, 4)}"]`).disabled,
+      })
+      const initial = state()
+      picker.update({ get value() { return date(15 + ++reads.value) }, minDate: date(5) })
+      const changed = state()
+      let error = null
+      try {
+        picker.update({
+          get formatValue() { reads.format++; delete this.formatValue; return value => value ? 'day:' + value.getDate() : 'empty' },
+          get onChange() { reads.handler++; delete this.onChange; return (value, reason) => changes.push([value?.getDate() ?? null, reason]) },
+        })
+      } catch (failure) { error = failure.name }
+      const formatted = state()
+      picker.update({ value: undefined, minDate: undefined, formatValue: undefined, onChange: undefined })
+      const inherited = state()
+      const silent = [changes.length, events.length]
+      picker.clear()
+      const cleared = { value: picker.value, shown: picker.element.querySelector('.sdp-datepicker__value').textContent }
+      picker.update({ value: date(15), minDate: null, formatValue: null, onChange: null })
+      const reset = state()
+      picker.clear()
+      picker.destroy(); host.remove()
+      return { initial, changed, formatted, inherited, reset, cleared, reads, silent, changes, events, error }
+    })
+    const plain = { value: 15, shown: '07/15/2026', selected: [15], dom: [15], day4Disabled: false }
+    const changed = { value: 16, shown: '07/16/2026', selected: [16], dom: [16], day4Disabled: true }
+    const formatted = { ...changed, shown: 'day:16' }
+    assert.deepEqual(result, { initial: plain, changed, formatted, inherited: formatted, reset: plain,
+      cleared: { value: null, shown: 'empty' }, reads: { constructor: 1, value: 1, format: 1, handler: 1 },
+      silent: [0, 0], changes: [[null, 'clear']], events: ['clear', 'clear'], error: null })
+  } finally { await page.close() }
+})
+
+test('CalendarDatePicker captures Date, range and multiple values before later getters can mutate them', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const date = day => new Date(2026, 6, day)
+      const valueDays = value => value instanceof Date ? [value.getDate()]
+        : Array.isArray(value) ? value.map(day => day.getDate()) : [value.start.getDate(), value.end.getDate()]
+      const results = []
+      for (const mode of ['single', 'range', 'multiple']) for (const phase of ['construct', 'update']) {
+        const start = date(15), end = date(17), min = date(5)
+        const value = mode === 'single' ? start : mode === 'range' ? { start, end } : [start, end]
+        const reads = { value: 0, minimum: 0, maximum: 0 }
+        const patch = { mode, inline: true,
+          get value() { reads.value++; return value },
+          get minDate() { reads.minimum++; return min },
+          get maxDate() {
+            reads.maximum++; start.setDate(18); end.setDate(19); min.setDate(13)
+            if (Array.isArray(value)) value.push(date(20))
+            return date(25)
+          },
+        }
+        let picker
+        try {
+          if (phase === 'construct') picker = new CalendarDatePicker(host, patch)
+          else {
+            const initial = mode === 'single' ? date(9) : mode === 'range' ? { start: date(9), end: date(10) } : [date(9)]
+            picker = new CalendarDatePicker(host, { mode, inline: true, value: initial })
+            picker.update(patch)
+          }
+          results.push({ mode, phase, value: valueDays(picker.value), reads,
+            day4Disabled: picker.element.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 7, 4)}"]`).disabled,
+            day5Disabled: picker.element.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 7, 5)}"]`).disabled,
+          })
+        } finally { picker?.destroy() }
+      }
+      const start = date(15), counts = { start: 0, end: 0 }, range = Object.create({
+        get start() { counts.start++; return start },
+        get end() { counts.end++; start.setDate(18); return date(17) },
+      })
+      const picker = new CalendarDatePicker(host, { mode: 'range', inline: true, value: range })
+      const endpoints = { value: valueDays(picker.value), counts }
+      picker.destroy(); host.remove()
+      return { results, endpoints }
+    })
+    assert.equal(result.results.length, 6)
+    for (const row of result.results) assert.deepEqual(row, { mode: row.mode, phase: row.phase,
+      value: row.mode === 'single' ? [15] : [15, 17], reads: { value: 1, minimum: 1, maximum: 1 },
+      day4Disabled: true, day5Disabled: false })
+    assert.deepEqual(result.endpoints, { value: [15, 17], counts: { start: 1, end: 1 } })
+  } finally { await page.close() }
+})
+
+test('newer public CalendarDatePicker mutations from a structural option getter own model and DOM', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { CalendarDatePicker, civilDayNumber } = await import('./dist/index.js')
+      const host = document.body.appendChild(document.createElement('div'))
+      const date = day => new Date(2026, 6, day)
+      const results = []
+      for (const action of ['update', 'setValue', 'destroy', 'failedUpdate']) for (const formatted of [false, true]) {
+        const events = []
+        const onChange = (_value, reason) => events.push(reason)
+        const picker = new CalendarDatePicker(host, { value: date(15), inline: true, onChange,
+          ...(formatted ? { formatValue: value => value ? 'day:' + value.getDate() : '' } : {}) })
+        let reads = 0, nestedError = null, outerError = null
+        try {
+          picker.update({ get value() {
+            if (++reads === 1) {
+              if (action === 'update') picker.update({ value: date(21), minDate: date(20) })
+              if (action === 'setValue') picker.setValue(date(21))
+              if (action === 'destroy') picker.destroy()
+              if (action === 'failedUpdate') {
+                try { picker.update({ value: date(21), maxDate: date(19) }) }
+                catch (error) { nestedError = error.name }
+              }
+            }
+            return date(16)
+          }, minDate: date(16) })
+        } catch (error) { outerError = error.name }
+        const state = () => ({
+          value: picker.value.getDate(),
+          shown: picker.element.querySelector('.sdp-datepicker__value').textContent,
+          model: picker.snapshot.days.filter(day => day.selected).map(day => day.day),
+          dom: [...picker.element.querySelectorAll('.sdp-calendar__day.is-selected:not(.is-outside)')].map(day => Number(day.textContent)),
+          day16Disabled: picker.element.querySelector(`[data-day-ordinal="${civilDayNumber(2026, 7, 16)}"]`).disabled,
+          modelDay16Disabled: picker.snapshot.days.find(day => !day.outside && day.day === 16).disabled,
+        })
+        const current = action === 'destroy' ? null : state()
+        const mounted = picker.element.isConnected
+        if (action !== 'destroy') picker.update({})
+        const next = action === 'destroy' ? null : state()
+        results.push({ action, formatted, reads, nestedError, outerError, current, next, mounted, events })
+        picker.destroy()
+      }
+      host.remove()
+      return results
+    })
+    assert.equal(result.length, 8)
+    for (const row of result) {
+      const day = row.action === 'failedUpdate' ? 16 : 21
+      const expected = row.action === 'destroy' ? null : { value: day, shown: row.formatted ? 'day:' + day : '07/' + day + '/2026',
+        model: [day], dom: [day], day16Disabled: row.action === 'update', modelDay16Disabled: row.action === 'update' }
+      assert.deepEqual(row, { action: row.action, formatted: row.formatted, reads: 1,
+        nestedError: row.action === 'failedUpdate' ? 'RangeError' : null, outerError: null,
+        current: expected, next: expected, mounted: row.action !== 'destroy', events: [] })
+    }
+  } finally { await page.close() }
+})
