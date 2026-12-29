@@ -1,6 +1,6 @@
 import { shouldIgnoreKey } from './keyboard.js'
 import { listenTreeEvent } from './tree-event.js'
-import type { CalendarSelectionValue } from '../core/calendar-selection.js'
+import { UnavailableSelectionError, type CalendarSelectionValue } from '../core/calendar-selection.js'
 import { isValidDate, normalizeBounds } from '../core/calendar.js'
 import { DatePickerController } from '../core/controller.js'
 import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText, parseSelectionText, resolveDateFormat, resolveDateTextBounds, type DateFieldFormat } from '../core/dateText.js'
@@ -300,7 +300,15 @@ function mountInput<Value>(host: HTMLElement, options: {
         return
       }
       const before = committedKey
-      widget.setValue(baseline)
+      try { widget.setValue(baseline) }
+      catch (error) {
+        // A dynamic calendar constraint can reject the initial selection.
+        // Keep the committed model and discard the native default text, but
+        // do not hide unrelated errors thrown by host callbacks.
+        if (!(error instanceof UnavailableSelectionError)) throw error
+      }
+      // Validation can invoke host callbacks which supersede this reset.
+      if (destroyed || revision !== token) return
       sync(widget.value)
       revision++
       close()

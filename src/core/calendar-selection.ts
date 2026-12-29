@@ -146,7 +146,7 @@ function matches(a: CalendarSelectionValue, b: CalendarSelectionValue, mode: Cal
 }
 
 /** Internal signal for a selection rejected by updated constraints. */
-class UnavailableSelectionError extends RangeError {}
+export class UnavailableSelectionError extends RangeError {}
 
 interface ResolvedOptions {
   readonly minDate: Date | null

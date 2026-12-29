@@ -492,3 +492,134 @@ test('consecutive native resets reconcile cancellation and completion in event o
     }
   } finally { await page.close() }
 })
+
+test('native calendar reset retains the last valid selection when its baseline becomes unavailable', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const pageErrors = []
+    page.on('pageerror', error => pageErrors.push(error.message))
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const day = value => new Date(2026, 5, value)
+      const cases = []
+      for (const [mode, initial, current] of [
+        ['single', day(15), day(19)],
+        ['multiple', [day(15), day(16)], [day(19), day(20)]],
+        ['range', { start: day(14), end: day(16) }, { start: day(19), end: day(21) }],
+      ]) {
+        for (const settle of ['timer', 'flush', 'submit']) {
+          const form = document.createElement('form')
+          document.body.append(form)
+          const changes = []
+          const submissions = []
+          const errors = []
+          let blocked = false
+          const field = createDatePickerInput(form, {
+            view: 'calendar', format: 'iso', name: 'date', value: initial,
+            options: { mode, disabledDate: date => blocked && date.getMonth() === 5 && date.getDate() === 15 },
+            onChange: (value, reason) => changes.push([JSON.stringify(value), reason]),
+          })
+          const read = () => ({
+            value: JSON.stringify(field.value), text: field.input.value,
+            form: new FormData(form).get('date'), valid: field.input.validity.valid,
+            ariaInvalid: field.input.getAttribute('aria-invalid'),
+          })
+          form.addEventListener('submit', event => {
+            if (!event.defaultPrevented) submissions.push(read())
+            event.preventDefault()
+          })
+          const reset = async () => {
+            form.reset()
+            try {
+              if (settle === 'timer') await new Promise(resolve => setTimeout(resolve, 30))
+              else if (settle === 'flush') field.flushFormReset()
+              else form.requestSubmit()
+            } catch (error) { errors.push(error.message) }
+          }
+          try {
+            const baseline = read()
+            field.value = current
+            const retained = read()
+            // An invalid draft must not survive the completed native reset.
+            field.input.value = 'invalid'
+            field.input.dispatchEvent(new Event('input', { bubbles: true }))
+            form.requestSubmit()
+            const invalidDraft = !field.input.validity.valid
+            blocked = true
+            await reset()
+            const rejected = read()
+            const rejectedChanges = [...changes]
+            blocked = false
+            await reset()
+            const recovered = read()
+            await reset()
+            cases.push({ mode, settle, baseline, retained, invalidDraft, rejected, rejectedChanges,
+              recovered, final: read(), changes, submissions, errors })
+          } finally { field.destroy(); form.remove() }
+        }
+      }
+      return cases
+    })
+    for (const row of result) {
+      const context = `${row.mode}/${row.settle}`
+      assert.equal(row.invalidDraft, true, context)
+      assert.deepEqual(row.errors, [], context)
+      assert.deepEqual(row.rejected, row.retained, context)
+      assert.deepEqual(row.rejectedChanges, [], context)
+      assert.deepEqual(row.recovered, row.baseline, context)
+      assert.deepEqual(row.final, row.baseline, context)
+      assert.deepEqual(row.changes, [[row.baseline.value, 'reset']], context)
+      assert.deepEqual(row.submissions, row.settle === 'submit'
+        ? [row.retained, row.baseline, row.baseline] : [], context)
+    }
+    assert.deepEqual(pageErrors, [])
+  } finally { await page.close() }
+})
+
+test('calendar reset rejection preserves a newer value and propagates an unrelated predicate error', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await page.goto(url)
+    const result = await page.evaluate(async () => {
+      const { createDatePickerInput } = await import('./dist/index.js')
+      const day = value => new Date(2026, 5, value)
+      const form = document.createElement('form')
+      document.body.append(form)
+      let action = null
+      const suppliedError = new RangeError('host predicate error')
+      const changes = []
+      let field
+      field = createDatePickerInput(form, {
+        view: 'calendar', format: 'iso', name: 'date', value: day(15),
+        options: { disabledDate: date => {
+          if (date.getMonth() !== 5 || date.getDate() !== 15) return false
+          if (action === 'replace') {
+            action = null
+            field.value = day(17)
+            return true
+          }
+          if (action === 'throw') throw suppliedError
+          return false
+        } },
+        onChange: (value, reason) => changes.push([value.getDate(), reason]),
+      })
+      const state = () => [field.value.getDate(), field.input.value, new FormData(form).get('date'), [...changes]]
+      try {
+        field.value = day(19)
+        action = 'replace'
+        form.reset()
+        let replacementError = null
+        try { field.flushFormReset() } catch (error) { replacementError = error.message }
+        const replaced = state()
+        action = 'throw'
+        form.reset()
+        let sameError = false
+        try { field.flushFormReset() } catch (error) { sameError = error === suppliedError }
+        return { replacementError, replaced, sameError }
+      } finally { field.destroy(); form.remove() }
+    })
+    assert.deepEqual(result, { replacementError: null,
+      replaced: [17, '2026-06-17', '2026-06-17', []], sameError: true })
+  } finally { await page.close() }
+})
