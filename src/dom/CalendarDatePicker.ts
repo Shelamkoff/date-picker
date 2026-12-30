@@ -1,6 +1,6 @@
 import { shouldIgnoreKey } from './keyboard.js'
 import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
-import { observeRetiringFocus } from './focus-ownership.js'
+import { captureFocusOwner, observeRetiringFocus } from './focus-ownership.js'
 import {
   CalendarSelectionController,
   civilDayNumber,
@@ -498,11 +498,12 @@ export class CalendarDatePicker {
   open(): void {
     this.#assertAlive()
     if (this.#view.disabled || this.#view.inline || this.#open) return
+    const stillOwnsFocus = captureFocusOwner(this.element)
     this.#mutate(revision => {
       this.#clearFocusCheck()
       if (this.#destroyed || revision !== this.#mutationRevision) return
       this.#open = true
-      this.#openGeneration++
+      const generation = ++this.#openGeneration
       this.#focusedDay = null
       try {
         if (!this.#render(undefined, revision)) return
@@ -521,7 +522,9 @@ export class CalendarDatePicker {
         }
         throw error
       }
-      queueMicrotask(() => { if (!this.#destroyed && this.#open) this.#focusInitial() })
+      queueMicrotask(() => {
+        if (!this.#destroyed && this.#open && generation === this.#openGeneration && stillOwnsFocus()) this.#focusInitial()
+      })
     })
   }
   close(): void {

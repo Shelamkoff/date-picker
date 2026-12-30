@@ -50,3 +50,24 @@ export function observeRetiringFocus(owner: HTMLElement, active: Element | null)
     release,
   }
 }
+
+/** Capture the current focus owner before queuing initial popup focus.
+ * Comparing enclosing scopes also detects a transfer within an outer
+ * closed shadow tree, even when the document's retargeted host is unchanged.
+ */
+export function captureFocusOwner(owner: HTMLElement): () => boolean {
+  const document = owner.ownerDocument
+  const initialRoot = owner.getRootNode()
+  const focused = document.hasFocus()
+  const scopes: Array<{ root: Document | ShadowRoot; before: Element | null }> = []
+  let node = initialRoot
+  while ('activeElement' in node) {
+    const root = node as Document | ShadowRoot
+    scopes.push({ root, before: root.activeElement })
+    if (!('host' in root)) break
+    node = root.host.getRootNode()
+  }
+  if (!scopes.some(scope => scope.root === document)) scopes.push({ root: document, before: document.activeElement })
+  return () => owner.getRootNode() === initialRoot && document.hasFocus() === focused
+    && scopes.every(({ root, before }) => root.activeElement === before)
+}

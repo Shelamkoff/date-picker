@@ -1,4 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
+import { captureFocusOwner } from './focus-ownership.js'
 import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
 import {
   DatePickerController,
@@ -179,6 +180,7 @@ export class DatePicker {
   #lastRender: PreparedRender | undefined
   #mutationRevision = 0
   #wheelsInteractive = false
+  #openFocusGeneration = 0
 
   constructor(host: HTMLElement, options: DatePickerWidgetOptions = {}) {
     if (!isElementHost(host)) throw new TypeError('DatePicker host must be an HTMLElement-like DOM element')
@@ -405,14 +407,16 @@ export class DatePicker {
     this.#assertAlive()
     if (this.#view.disabled || this.#view.inline) return
 
+    const stillOwnsFocus = captureFocusOwner(this.element)
     this.#cancelWheelGestures()
     if (!this.#mutateAndRender(() => this.#controller.open()).rendered) return
+    const generation = ++this.#openFocusGeneration
     this.#setWheelsInteractive(true)
     this.#recenterOpenWheels()
     this.#queuePopoverPosition()
 
     queueMicrotask(() => {
-      if (!this.#destroyed && this.#controller.isOpen) this.#firstWheel().focus()
+      if (!this.#destroyed && this.#controller.isOpen && generation === this.#openFocusGeneration && stillOwnsFocus()) this.#firstWheel().focus()
     })
   }
 
