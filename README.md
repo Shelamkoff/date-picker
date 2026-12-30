@@ -110,7 +110,7 @@ console.log(picker.snapshot)
 
 When a wheel has focus, type its value directly. Numeric input works for day, month, year, hour and minute even when the month wheel displays names. Text input matches localized month labels case-insensitively, so typing `jul` selects July in an English `long` or `short` month wheel.
 
-Multi-character values are buffered briefly. `Backspace` edits the buffer, `Delete` cancels it, `Enter` commits it immediately, and `Tab` commits before moving focus. Arrow keys, Page Up/Down, Home and End remain available. Invalid, disabled or unavailable values are not committed.
+Multi-character values are buffered briefly. `Backspace` edits the buffer, `Delete` cancels it, `Enter` commits it immediately, and `Tab` commits before moving focus. Arrow keys, Page Up/Down, Home and End remain available. Invalid, disabled or unavailable values are not committed. If a pointer gesture abandons a pending typing preview without selecting or scrolling, the wheel recenters its last committed option.
 
 Month labels and the trigger value can be formatted independently:
 

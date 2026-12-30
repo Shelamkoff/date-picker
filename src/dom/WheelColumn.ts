@@ -18,9 +18,18 @@ export interface WheelColumnOptions {
   readonly onChange: (value: number) => void
 }
 
+interface NativePreviewGesture {
+  generation: number
+  readonly pointer: boolean
+  ended: boolean
+  readonly release: () => void
+  timer: ReturnType<typeof setTimeout> | undefined
+}
+
 const WHEEL_ID_KEY = Symbol.for('@shelamkoff/date-picker/wheel-id')
 const SCROLL_SETTLE_DELAY = 90
 const INPUT_COMMIT_DELAY = 700
+const COMPATIBILITY_CLICK_DELAY = 700
 const POSITION_EPSILON = 0.5
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock'])
 
@@ -49,6 +58,7 @@ export class WheelColumn {
   #inputTimer: ReturnType<typeof setTimeout> | undefined
   #inputBuffer = ''
   #inputPreviewIndex = -1
+  #nativePreview: NativePreviewGesture | undefined
   #writeGeneration = 0
   #writing = false
   #cancelWriteFrame: (() => void) | undefined
@@ -191,6 +201,7 @@ export class WheelColumn {
   }
 
   cancelPendingSelection(): void {
+    this.#releaseNativePreview()
     this.#clearInput()
     this.#clearSettleTimer()
     this.#motion.cancel()
@@ -202,6 +213,7 @@ export class WheelColumn {
 
   recenter(): void {
     if (this.#destroyed || !this.#interactive) return
+    this.#releaseNativePreview()
     const sourceIndex = this.#activeSourceIndex()
     if (sourceIndex < 0) return
     this.#layoutHeight = this.element.clientHeight
@@ -415,12 +427,71 @@ export class WheelColumn {
     }, SCROLL_SETTLE_DELAY)
   }
 
-  #beginNativeInteraction = (): void => {
+  #beginNativeInteraction = (event: PointerEvent | TouchEvent): void => {
     if (!this.#interactive || this.#destroyed) return
-    this.#clearInput()
+    const previous = this.#nativePreview
+    const inherited = previous?.generation === this.#motion.generation
+    const discarded = this.#clearInput()
     this.#clearSettleTimer()
     const virtual = this.#physicalToVirtual(this.element.scrollTop, this.#motion.position)
-    this.#motion.adopt(virtual)
+    const generation = this.#motion.adopt(virtual)
+    // Prefer the actual touch lifecycle when both events describe the same
+    // gesture. Native panning can cancel PointerEvents before touchend.
+    // If touchstart arrived first, do not replace its listener with a pointer.
+    if (inherited && previous && !previous.pointer && !previous.ended && event.type === 'pointerdown'
+      && (event as PointerEvent).pointerType === 'touch') {
+      previous.generation = generation
+      return
+    }
+    this.#releaseNativePreview()
+    if (discarded || inherited) this.#watchNativePreview(event, generation)
+  }
+
+  #watchNativePreview(event: PointerEvent | TouchEvent, generation: number): void {
+    const pointer = event.type === 'pointerdown'
+    const pointerId = pointer ? (event as PointerEvent).pointerId : undefined
+    const delayedClick = !pointer || (event as PointerEvent).pointerType !== 'mouse'
+    const touchId = pointer ? undefined : (event as TouchEvent).changedTouches[0]?.identifier
+    const endType = pointer ? 'pointerup' : 'touchend'
+    const cancelType = pointer ? 'pointercancel' : 'touchcancel'
+    const gesture: NativePreviewGesture = {
+      generation, pointer, ended: false, timer: undefined,
+      release: () => {
+        this.#document.removeEventListener(endType, end, true)
+        this.#document.removeEventListener(cancelType, end, true)
+      },
+    }
+    const end = (candidate: Event): void => {
+      if (this.#nativePreview !== gesture || gesture.ended) return
+      if (pointer && (candidate as PointerEvent).pointerId !== pointerId) return
+      if (!pointer && touchId !== undefined
+        && !Array.from((candidate as TouchEvent).changedTouches).some(touch => touch.identifier === touchId)) return
+      gesture.ended = true
+      gesture.release()
+      // A touch/pen compatibility click can arrive after pointerup. Let it
+      // select its actual target, or let a native pan adopt scroll, before
+      // restoring a preview abandoned without either action.
+      const delay = candidate.type === cancelType ? SCROLL_SETTLE_DELAY : delayedClick ? COMPATIBILITY_CLICK_DELAY : 0
+      gesture.timer = setTimeout(() => this.#restoreNativePreview(gesture), delay)
+    }
+    this.#nativePreview = gesture
+    this.#document.addEventListener(endType, end, true)
+    this.#document.addEventListener(cancelType, end, true)
+  }
+
+  #releaseNativePreview(): void {
+    const gesture = this.#nativePreview
+    if (!gesture) return
+    this.#nativePreview = undefined
+    gesture.release()
+    if (gesture.timer !== undefined) clearTimeout(gesture.timer)
+  }
+
+  #restoreNativePreview(gesture = this.#nativePreview): void {
+    if (!gesture || this.#nativePreview !== gesture) return
+    const owned = gesture.generation === this.#motion.generation && this.#interactive && !this.#destroyed
+    this.#releaseNativePreview()
+    if (owned) this.recenter()
   }
 
   #handleWheel = (event: WheelEvent): void => {
@@ -437,6 +508,7 @@ export class WheelColumn {
     if (delta === 0 || !this.#canConsumeDelta(delta)) return
 
     event.preventDefault()
+    this.#releaseNativePreview()
     this.#clearInput()
     this.#clearSettleTimer()
     const generation = this.#motion.input(delta, position => this.#clampVirtualPosition(position))
@@ -448,6 +520,11 @@ export class WheelColumn {
 
     const current = this.element.scrollTop
     const virtual = this.#physicalToVirtual(current, this.#motion.position)
+    // A scroll notification from the old preview write can arrive after
+    // pointerdown. Only genuine movement may supersede its gesture.
+    if (this.#nativePreview?.generation === this.#motion.generation
+      && Math.abs(virtual - this.#motion.position) <= POSITION_EPSILON) return
+    this.#releaseNativePreview()
     const generation = this.#motion.adopt(virtual)
 
     if (this.#hasLoopingItems()) {
@@ -487,14 +564,30 @@ export class WheelColumn {
   }
 
   #handleClick = (event: MouseEvent): void => {
-    if (!this.#interactive || this.#destroyed || event.defaultPrevented) return
-    this.#clearInput()
+    if (!this.#interactive || this.#destroyed) return
+    if (event.defaultPrevented) {
+      this.#restoreNativePreview()
+      return
+    }
+    const discarded = this.#clearInput()
     const option = findOptionFromEvent(event, this.element)
-    if (!option) return
+    if (!option) {
+      if (this.#nativePreview) this.#restoreNativePreview()
+      else if (discarded) this.recenter()
+      return
+    }
 
     const sourceIndex = Number(option.dataset.sourceIndex)
-    if (!Number.isInteger(sourceIndex)) return
+    if (!Number.isInteger(sourceIndex)) {
+      this.#restoreNativePreview()
+      return
+    }
     this.focus()
+    const item = this.#items[sourceIndex]
+    if (!item || item.disabled) {
+      this.#restoreNativePreview()
+      return
+    }
     this.#chooseSourceIndex(sourceIndex)
   }
 
@@ -513,6 +606,7 @@ export class WheelColumn {
     const item = this.#items[sourceIndex]
     if (!item || item.disabled) return
 
+    this.#releaseNativePreview()
     this.#clearInput()
     this.#clearSettleTimer()
     const changed = this.#value !== item.value
@@ -652,6 +746,7 @@ export class WheelColumn {
   }
 
   #showInputPreview(sourceIndex: number): void {
+    this.#releaseNativePreview()
     this.#clearInputPreview()
     this.#inputPreviewIndex = sourceIndex
     this.element.classList.add('is-typing')
