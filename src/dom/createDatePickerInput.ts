@@ -45,6 +45,7 @@ export interface DatePickerInput<Value> {
 }
 
 interface Widget<Value> {
+  readonly element: HTMLElement
   readonly value: Value
   setValue(value: Value): void
   focus(): void
@@ -120,7 +121,8 @@ function mountInput<Value>(host: HTMLElement, options: {
   let eventRoot: Node | undefined
   let releaseOutside: (() => void) | undefined
   let releaseValueWatch: (() => void) | undefined
-  let anchorObserver: ResizeObserver | undefined
+  let positionObserver: ResizeObserver | undefined
+  let positionFrame: number | undefined
   // The host and the editable draft own independent messages. Native
   // validation exposes only one custom error, so keep the application's
   // message first until the application explicitly clears it.
@@ -266,11 +268,25 @@ function mountInput<Value>(host: HTMLElement, options: {
       }
       input.setAttribute('aria-expanded', 'true')
       position()
-      // Container layout can resize the input without a viewport event.
-      // Watch the anchor's actual border box only while the panel is open.
-      if (!anchorObserver && window?.ResizeObserver) {
-        anchorObserver = new window.ResizeObserver(position)
-        anchorObserver.observe(input, { box: 'border-box' })
+      // Container layout can resize the input, while calendar navigation
+      // can change the panel's natural content height without a viewport
+      // event. Observe the widget's root (not the capped scroll viewport)
+      // and the anchor only for this open lifetime.
+      if (!positionObserver && window?.ResizeObserver) {
+        const observer = new window.ResizeObserver(() => {
+          if (positionObserver !== observer || positionFrame !== undefined) return
+          // Positioning can itself change the observed widget's width. Do
+          // not write that layout during ResizeObserver delivery.
+          const frame = window.requestAnimationFrame(() => {
+            if (positionObserver !== observer || positionFrame !== frame) return
+            positionFrame = undefined
+            position()
+          })
+          positionFrame = frame
+        })
+        positionObserver = observer
+        observer.observe(input, { box: 'border-box' })
+        observer.observe(widget.element, { box: 'border-box' })
       }
     } catch (error) { close(); throw error }
     finally { opening = wasOpening }
@@ -282,8 +298,10 @@ function mountInput<Value>(host: HTMLElement, options: {
     if (!open || options.inline) return
     open = false
     popupLifetime++
-    anchorObserver?.disconnect()
-    anchorObserver = undefined
+    if (positionFrame !== undefined) window?.cancelAnimationFrame(positionFrame)
+    positionFrame = undefined
+    positionObserver?.disconnect()
+    positionObserver = undefined
     hideNativePopover()
     popup.hidden = true
     input.setAttribute('aria-expanded', 'false')
