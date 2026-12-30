@@ -136,7 +136,7 @@ export class WheelColumn {
     this.#loop = loop
     this.#syncLoopClass()
     this.#render()
-    if (this.#interactive) this.#queueRecenter()
+    this.#queueRecenter()
   }
 
   setVisibleItems(value: number): void {
@@ -170,7 +170,7 @@ export class WheelColumn {
       }
       // A discarded typing preview may have centered an uncommitted option
       // even when the committed value and options have not changed.
-      if (this.#interactive && (valueChanged || discardedPreview)) this.#queueRecenter()
+      if (valueChanged || discardedPreview) this.#queueRecenter()
       return
     }
 
@@ -179,7 +179,7 @@ export class WheelColumn {
     this.#value = value
     this.#syncLoopClass()
     this.#render()
-    if (this.#interactive) this.#queueRecenter()
+    this.#queueRecenter()
   }
 
   setValue(value: number): void {
@@ -187,7 +187,7 @@ export class WheelColumn {
     this.cancelPendingSelection()
     this.#value = value
     this.#updateSelectionState()
-    if (this.#interactive) this.#queueRecenter()
+    this.#queueRecenter()
   }
 
   setInteractive(interactive: boolean): void {
@@ -198,6 +198,7 @@ export class WheelColumn {
     else {
       this.element.setAttribute('aria-disabled', 'true')
       this.cancelPendingSelection()
+      this.#queueRecenter()
     }
   }
 
@@ -213,7 +214,9 @@ export class WheelColumn {
   }
 
   recenter(): void {
-    if (this.#destroyed || !this.#interactive) return
+    // Visible noninteractive wheels still present the committed value.
+    // Recentring is a silent geometry operation, not a user selection.
+    if (this.#destroyed || this.element.clientHeight === 0) return
     this.#releaseNativePreview()
     const sourceIndex = this.#activeSourceIndex()
     if (sourceIndex < 0) return
@@ -396,7 +399,7 @@ export class WheelColumn {
     // newer wheel or keyboard interaction. Never retire that newer work.
     const generation = this.#motion.generation
     queueMicrotask(() => {
-      if (!this.#destroyed && this.#interactive && generation === this.#motion.generation) this.recenter()
+      if (!this.#destroyed && generation === this.#motion.generation) this.recenter()
     })
   }
 

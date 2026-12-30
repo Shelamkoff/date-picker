@@ -233,6 +233,9 @@
 }
 
 .sdp-wheel.is-looping { overscroll-behavior-y: contain; }
+/* Programmatic positioning remains available, but a disabled wheel must
+   not accept native scroll that would displace its committed option. */
+.sdp-wheel[aria-disabled='true'] { overflow-y: hidden; overscroll-behavior-y: auto; }
 .sdp-wheel::-webkit-scrollbar { display: none; }
 .sdp-wheel:focus-visible {
   border-radius: var(--sdp-radius-sm, 0.375rem);
