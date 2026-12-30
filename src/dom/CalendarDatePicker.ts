@@ -111,15 +111,27 @@ function createCalendarLabels(locale: string): CalendarLabels {
   const narrow = new Intl.DateTimeFormat(locale, { weekday: 'narrow', timeZone: 'UTC' })
   const weekdays = Array.from({ length: 7 }, (_, index) => new Date(Date.UTC(2023, 0, index + 1)))
   const full = weekdays.map(date => short.format(date))
-  const twoLetters = full.map(label => Array.from(label).slice(0, 2).join(''))
   const narrowLabels = weekdays.map(date => narrow.format(date))
-  const compact = new Set(narrowLabels).size > new Set(twoLetters).size ? narrowLabels : twoLetters
-  // Some locales need more than two characters to distinguish weekdays (e.g.
-  // Portuguese quarta and quinta). Keep an already unique compact set; for
-  // collisions use the shortest distinguishing grapheme prefixes of short names.
-  const distinct = new Set(compact).size === full.length || new Set(full).size !== full.length
+  // Even a unique two-code-point abbreviation can split a written character.
+  // Prefer complete graphemes, or native narrow/full labels on older engines.
+  const segmenter = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(locale, { granularity: 'grapheme' }) : null
+  const graphemes = segmenter ? full.map(label => Array.from(segmenter.segment(label), item => item.segment)) : null
+  const originalTwo = full.map(label => Array.from(label).slice(0, 2).join(''))
+  // Retain a two-code-point prefix if it already ends at a grapheme boundary.
+  // Otherwise extend just to the end of the intersected written character.
+  const twoLetters = graphemes?.map(parts => {
+    const first = parts[0] ?? ''
+    return Array.from(first).length >= 2 ? first : first + (parts[1] ?? '')
+  }) ?? full
+  const narrowCount = new Set(narrowLabels).size
+  const preserveNarrow = narrowCount === full.length && (!graphemes || narrowCount > new Set(originalTwo).size)
+  const compact = preserveNarrow || narrowCount > new Set(twoLetters).size ? narrowLabels : twoLetters
+  // Some locales need longer prefixes to distinguish weekdays (e.g. Portuguese
+  // quarta and quinta). Extend colliding labels to a complete grapheme boundary.
+  const distinct = !graphemes || new Set(compact).size === full.length || new Set(full).size !== full.length
     ? compact
-    : distinguishWeekdays(full, locale)
+    : distinguishWeekdays(full, graphemes)
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'full', calendar: 'gregory', timeZone: 'UTC' })
   let beforeEra: Intl.DateTimeFormat | undefined
   return {
@@ -139,18 +151,13 @@ function createCalendarLabels(locale: string): CalendarLabels {
   }
 }
 
-function distinguishWeekdays(labels: readonly string[], locale: string): string[] {
-  // Intl.Segmenter is newer than our baseline Intl APIs. On older engines use
-  // the complete short labels instead of risking a split grapheme.
-  if (typeof Intl.Segmenter !== 'function') return [...labels]
-  const segmenter = new Intl.Segmenter(locale, { granularity: 'grapheme' })
-  return labels.map((label, index) => {
-    const graphemes = Array.from(segmenter.segment(label), item => item.segment)
-    for (let length = 2; length < graphemes.length; length += 1) {
-      const prefix = graphemes.slice(0, length).join('')
+function distinguishWeekdays(labels: readonly string[], graphemes: readonly (readonly string[])[]): string[] {
+  return graphemes.map((parts, index) => {
+    for (let length = 2; length < parts.length; length += 1) {
+      const prefix = parts.slice(0, length).join('')
       if (!labels.some((other, otherIndex) => otherIndex !== index && other.startsWith(prefix))) return prefix
     }
-    return label
+    return labels[index]!
   })
 }
 
