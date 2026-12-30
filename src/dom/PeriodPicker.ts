@@ -149,8 +149,7 @@ export class PeriodPicker {
     this.#yearToggle = this.#button('sdp-calendar__caption', '', () => {
       if (!this.backToMonths()) {
         this.#yearPage = this.#year
-        this.#render()
-        this.focus()
+        this.#render(undefined, 'grid')
       }
     })
     header.append(this.#previous, this.#title, this.#yearToggle, this.#next)
@@ -220,8 +219,7 @@ export class PeriodPicker {
   backToMonths(): boolean {
     if (this.#destroyed || this.#yearPage === null) return false
     this.#yearPage = null
-    this.#render()
-    this.#yearToggle.focus({ preventScroll: true })
+    this.#render(undefined, 'caption')
     return true
   }
   destroy(): void {
@@ -279,7 +277,7 @@ export class PeriodPicker {
 
   #firstYear(): number { return Math.floor(((this.#yearPage ?? this.#year) - 1) / 12) * 12 + 1 }
 
-  #render(direction?: -1 | 1): void {
+  #render(direction?: -1 | 1, destination?: 'grid' | 'caption'): void {
     const revision = ++this.#renderRevision
     const { precision, locale, disabled, readOnly } = this.#options
     const monthMode = this.#monthView
@@ -328,9 +326,17 @@ export class PeriodPicker {
     if (focusable) focusable.tabIndex = 0
     if (direction) this.#grid.dataset.direction = direction === 1 ? 'next' : 'previous'
     else delete this.#grid.dataset.direction
-    this.#grid.replaceChildren(...buttons)
-    if (this.#destroyed || revision !== this.#renderRevision) return
-    if (active) focusable?.focus({ preventScroll: true })
+    const retiring = active ? observeRetiringFocus(this.#grid, focused) : null
+    let restore = false
+    try {
+      this.#grid.replaceChildren(...buttons)
+      restore = retiring?.lost() ?? false
+    } finally { retiring?.release() }
+    // A blur handler may already have moved focus or rebuilt this view.
+    if (this.#destroyed || revision !== this.#renderRevision || (active && !restore)) return
+    if (destination === 'caption') this.#yearToggle.focus({ preventScroll: true })
+    else if (destination === 'grid') this.focus()
+    else if (restore) focusable?.focus({ preventScroll: true })
     // The active navigation arrow can retire when the final page is shown.
     // Preserve native focus within the current period rather than blurring
     // an enclosing calendar popup or overriding a host's new focus target.
@@ -348,8 +354,7 @@ export class PeriodPicker {
     if (this.#yearPage !== null) {
       this.#year = Number(button.value)
       this.#yearPage = null
-      this.#render()
-      this.focus()
+      this.#render(undefined, 'grid')
       return
     }
     this.#commit(button.value, 'select')
