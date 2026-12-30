@@ -298,3 +298,170 @@ test('native touch scroll settles back to the committed wheel position when disa
     }
   } finally { await page.close() }
 })
+
+for (const family of Object.keys(families)) for (const gesture of ['typing', 'scroll']) {
+  for (const close of ['binding', 'native']) {
+    test(`disabled floating ${family} retires pending ${gesture} across synchronous ${close} close/reopen`, async t => {
+      const page = await browser.newPage({ timezoneId: 'UTC', reducedMotion: 'reduce' })
+      try {
+        await openPage(page)
+        if (close === 'native' && !await page.evaluate(() => typeof HTMLElement.prototype.hidePopover === 'function')) {
+          t.skip('Native popover API is unavailable')
+          return
+        }
+        const known = families[family]
+        for (const loop of [false, true]) for (const mode of ['fieldset', 'disabled', 'readonly']) {
+          const wheel = await mount(page, family, { inline: false, loop })
+          if (gesture === 'typing') await typePreview(page, wheel, family)
+          else {
+            const box = await wheel.boundingBox()
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+            await page.mouse.wheel(0, 120)
+            await page.clock.runFor(16)
+            const pending = await state(wheel)
+            assert.equal(pending.value, known.value)
+            assert.equal(pending.selected, known.selected)
+            assert.notEqual(pending.centered, known.selected)
+            assert.deepEqual(pending.changes, [])
+            assert.deepEqual(pending.events, [])
+          }
+          // No native blur or old timer is required to run before a host
+          // reverses the disabled state and opens a new floating lifetime.
+          const immediate = await page.evaluate(({ close, mode }) => {
+            const fieldset = document.querySelector('#fieldset'), { field } = fixture
+            const panel = field.element.querySelector('.sdp-date-input__panel')
+            const wheel = panel.querySelector('.sdp-wheel.is-typing') ?? panel.querySelector('[aria-activedescendant]')
+            if (mode === 'fieldset') fieldset.disabled = true
+            else if (mode === 'disabled') field.input.disabled = true
+            else field.input.readOnly = true
+            const disabled = field.input.matches(':disabled') || field.input.readOnly
+            if (close === 'native') panel.hidePopover()
+            else field.close()
+            const buffer = wheel?.getAttribute('data-input') ?? null
+            fieldset.disabled = false
+            field.input.disabled = false
+            field.input.readOnly = false
+            field.open()
+            return { disabled, buffer, expanded: field.input.getAttribute('aria-expanded'), value: fixture.printable(field.value),
+              changes: [...fixture.changes], events: [...fixture.events] }
+          }, { close, mode })
+          assert.deepEqual(immediate, { disabled: true, buffer: null, expanded: 'true', value: known.value, changes: [], events: [] },
+            family + ' ' + gesture + ' ' + close + ' ' + mode + ' ' + loop)
+          await wheel.focus()
+          await page.clock.runFor(1000)
+          assert.deepEqual(await state(wheel), { value: known.value, text: known.text, form: known.text,
+            selected: known.selected, active: known.selected, centered: known.selected, distance: 0,
+            buffer: null, changes: [], events: [], focused: true })
+          await page.keyboard.press(known.key)
+          await page.keyboard.press('Enter')
+          await page.clock.runFor(64)
+          const accepted = await state(wheel)
+          assert.equal(accepted.value, known.next)
+          assert.deepEqual(accepted.changes, [[known.next, 'select']])
+          assert.deepEqual(accepted.events, accepted.changes)
+        }
+      } finally { await page.close() }
+    })
+  }
+}
+
+test('explicit value assignment while a disabled floating picker is closed survives reopening', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC', reducedMotion: 'reduce' })
+  try {
+    await openPage(page)
+    for (const family of Object.keys(families)) {
+      const wheel = await mount(page, family, { inline: false, loop: true })
+      await typePreview(page, wheel, family)
+      const next = families[family].next
+      await page.evaluate(({ family, next }) => {
+        const fieldset = document.querySelector('#fieldset'), { field } = fixture
+        fieldset.disabled = true
+        field.close()
+        field.value = family === 'date' ? new Date(next) : next
+        fieldset.disabled = false
+        field.open()
+      }, { family, next })
+      await wheel.focus()
+      await page.clock.runFor(1000)
+      const result = await state(wheel)
+      assert.equal(result.value, next)
+      assert.equal(result.text, families[family].nextText)
+      assert.equal(result.form, families[family].nextText)
+      assert.equal(result.centered, result.selected)
+      assert.equal(result.active, result.selected)
+      assert.equal(result.buffer, null)
+      assert.deepEqual(result.changes, [])
+      assert.deepEqual(result.events, [])
+    }
+  } finally { await page.close() }
+})
+
+test('native touch wheel pan cannot survive a disabled floating close/reopen', async t => {
+  if (process.env.BROWSER && process.env.BROWSER !== 'chromium') {
+    t.skip('Trusted native touchscreen pan injection uses Chromium CDP')
+    return
+  }
+  const page = await browser.newPage({ timezoneId: 'UTC', hasTouch: true, reducedMotion: 'reduce' })
+  try {
+    await openPage(page)
+    const client = await page.context().newCDPSession(page)
+    for (const loop of [false, true]) {
+      const wheel = await mount(page, 'date', { inline: false, loop })
+      await wheel.evaluate(element => {
+        fixture.scrolls = []
+        element.addEventListener('scroll', event => fixture.scrolls.push([event.isTrusted, element.scrollTop]))
+      })
+      const pos = await wheel.evaluate(element => {
+        const box = element.getBoundingClientRect()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 + 30 }
+      })
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...pos, id: 1 }] })
+      for (let step = 1; step <= 5; step++) {
+        await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: pos.x, y: pos.y - step * 12, id: 1 }] })
+        await page.waitForTimeout(30); await page.clock.runFor(7)
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await page.waitForTimeout(20); await page.clock.runFor(20)
+      const pending = await state(wheel)
+      assert.equal(pending.value, families.date.value)
+      assert.equal(pending.selected, '7')
+      assert.equal(pending.centered, '8')
+      assert.ok(await page.evaluate(() => fixture.scrolls.length > 0 && fixture.scrolls.every(([trusted]) => trusted)))
+      await page.evaluate(loop => {
+        const fieldset = document.querySelector('#fieldset'), { field } = fixture
+        fieldset.disabled = true
+        if (loop) field.element.querySelector('.sdp-date-input__panel').hidePopover()
+        else field.close()
+        fieldset.disabled = false
+        field.open()
+      }, loop)
+      await wheel.focus()
+      await page.clock.runFor(800); await page.waitForTimeout(150); await page.clock.runFor(100)
+      assert.deepEqual(await state(wheel), { value: families.date.value, text: families.date.text, form: families.date.text,
+        selected: '7', active: '7', centered: '7', distance: 0, buffer: null, changes: [], events: [], focused: true })
+    }
+  } finally { await page.close() }
+})
+
+test('fallback floating panel retires pending wheel input when disabled and closed', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC', reducedMotion: 'reduce' })
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(HTMLElement.prototype, 'showPopover', { value: undefined, configurable: true })
+    })
+    await openPage(page)
+    const wheel = await mount(page, 'time', { inline: false, loop: true })
+    await typePreview(page, wheel, 'time')
+    await page.evaluate(() => {
+      const { field } = fixture
+      field.input.disabled = true
+      field.close()
+      field.input.disabled = false
+      field.open()
+    })
+    await wheel.focus()
+    await page.clock.runFor(1000)
+    assert.deepEqual(await state(wheel), { value: families.time.value, text: families.time.text, form: families.time.text,
+      selected: '45', active: '45', centered: '45', distance: 0, buffer: null, changes: [], events: [], focused: true })
+  } finally { await page.close() }
+})

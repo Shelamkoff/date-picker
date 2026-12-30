@@ -135,13 +135,17 @@ function captureOptions(options: DatePickerWidgetOptions & InternalWheelEvents):
 }
 
 // Editable adapters construct the wheel before mounting their input. Share
-// a selection-time eligibility check for that one construction without
-// changing public widget options or retaining a registry entry afterward.
-const selectionGuards = new WeakMap<HTMLElement, () => boolean>()
+// eligibility and retirement for that one construction without changing
+// public widget options or retaining a registry entry afterward.
+interface WheelSelectionGuard {
+  readonly allowed: () => boolean
+  readonly registerRetirement: (retire: () => void) => void
+}
+const selectionGuards = new WeakMap<HTMLElement, WheelSelectionGuard>()
 
-export function withWheelSelectionGuard<T>(host: HTMLElement, allowed: () => boolean, create: () => T): T {
+export function withWheelSelectionGuard<T>(host: HTMLElement, guard: WheelSelectionGuard, create: () => T): T {
   const previous = selectionGuards.get(host)
-  selectionGuards.set(host, allowed)
+  selectionGuards.set(host, guard)
   try { return create() }
   finally {
     if (previous) selectionGuards.set(host, previous)
@@ -200,7 +204,8 @@ export class DatePicker {
 
     options = captureOptions(options)
     this.host = host
-    this.#selectionAllowed = selectionGuards.get(host)
+    const selectionGuard = selectionGuards.get(host)
+    this.#selectionAllowed = selectionGuard?.allowed
     this.#document = ownerDocument
     this.#eventMapper = (options as DatePickerWidgetOptions & InternalWheelEvents)[wheelChangeDetail]
     this.#view = resolveViewOptions(null, options)
@@ -333,6 +338,11 @@ export class DatePicker {
     }
     host.append(root)
     if (this.#view.inline) this.#recenterOpenWheels()
+    selectionGuard?.registerRetirement(() => {
+      if (this.#destroyed) return
+      this.#cancelWheelGestures()
+      this.#recenterOpenWheels()
+    })
   }
 
   get value(): Date | null {

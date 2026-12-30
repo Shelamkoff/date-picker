@@ -121,6 +121,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   let eventRoot: Node | undefined
   let releaseOutside: (() => void) | undefined
   let releaseValueWatch: (() => void) | undefined
+  let retireWheelSelection: (() => void) | undefined
   let positionObserver: ResizeObserver | undefined
   let positionFrame: number | undefined
   // The host and the editable draft own independent messages. Native
@@ -220,7 +221,10 @@ function mountInput<Value>(host: HTMLElement, options: {
     }
   })
   const widget = withGeneratedIdScope(popup, host, () =>
-    withWheelSelectionGuard(popup, () => !input.matches(':disabled') && !input.readOnly, createWidget))
+    withWheelSelectionGuard(popup, {
+      allowed: () => !input.matches(':disabled') && !input.readOnly,
+      registerRetirement: retire => { retireWheelSelection = retire },
+    }, createWidget))
   const baseline = widget.value
   try {
     sync(baseline)
@@ -296,10 +300,16 @@ function mountInput<Value>(host: HTMLElement, options: {
   function hideNativePopover() {
     if (typeof popup.hidePopover === 'function' && popup.matches(':popover-open')) popup.hidePopover()
   }
+  function retireDisabledSelection() {
+    if (input.matches(':disabled') || input.readOnly) retireWheelSelection?.()
+  }
   function close() {
     if (!open || options.inline) return
     open = false
     popupLifetime++
+    // A close can hide the wheel before its native blur or settle task.
+    // Once disabled/readonly, its old preview must not survive reopening.
+    retireDisabledSelection()
     if (positionFrame !== undefined) window?.cancelAnimationFrame(positionFrame)
     positionFrame = undefined
     positionObserver?.disconnect()
@@ -355,6 +365,11 @@ function mountInput<Value>(host: HTMLElement, options: {
     popup.addEventListener(type, guardDisabledSelection, { ...listen, capture: true, passive: false })
   }
   if (!options.inline && typeof popup.showPopover === 'function') {
+    // Observe the actual native close while the input is still disabled,
+    // before the host can enable it and reopen ahead of the queued toggle.
+    popup.addEventListener('beforetoggle', event => {
+      if (open && (event as Event & { newState?: string }).newState === 'closed') retireDisabledSelection()
+    }, listen)
     // A native close can also originate outside the binding. Check current
     // state, since the browser can coalesce several toggles into one event.
     popup.addEventListener('toggle', () => {
@@ -529,7 +544,10 @@ function mountInput<Value>(host: HTMLElement, options: {
       releaseOutside?.()
       releaseOutside = undefined
       eventRoot = undefined
-      try { close() } finally { try { widget.destroy() } finally { element.remove() } }
+      try { close() } finally {
+        retireWheelSelection = undefined
+        try { widget.destroy() } finally { element.remove() }
+      }
     },
   }
 }
