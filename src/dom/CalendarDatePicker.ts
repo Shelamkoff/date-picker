@@ -628,7 +628,7 @@ export class CalendarDatePicker {
   }
 
   #onTriggerClick = (): void => this.toggle()
-  #onClearClick = (): void => this.clear()
+  #onClearClick = (event: MouseEvent): void => { if (!event.defaultPrevented) this.clear() }
   #onPreviousClick = (): void => { this.navigate(-1) }
   #onNextClick = (): void => { this.navigate(1) }
   #periodOptions(year: number, month: number): PeriodPickerOptions {
@@ -701,7 +701,7 @@ export class CalendarDatePicker {
     this.#caption.focus()
     this.#queuePosition()
   }
-  #onTodayClick = (): void => this.selectToday()
+  #onTodayClick = (event: MouseEvent): void => { if (!event.defaultPrevented) this.selectToday() }
 
   #onGridClick = (event: MouseEvent): void => {
     if (event.defaultPrevented || this.#destroyed || this.#view.disabled || this.#view.readOnly) return

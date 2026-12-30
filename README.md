@@ -145,7 +145,7 @@ host.addEventListener('date-picker-change', event => {
 })
 ```
 
-`reason` is `select`, `now` or `clear`. The event carries cloned `Date` instances and is safe to receive across a Shadow DOM boundary.
+`reason` is `select`, `now` or `clear`. The event carries cloned `Date` instances and is safe to receive across a Shadow DOM boundary. Canceling a user click before it reaches an option, Clear, Now or Today control also cancels that selection action; direct programmatic calls remain unaffected.
 
 ## Headless controller
 

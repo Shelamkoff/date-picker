@@ -157,7 +157,7 @@ export class PeriodPicker {
     this.#grid.className = 'sdp-period__grid'
     this.#grid.addEventListener('keydown', this.#onKey, { signal: this.#events.signal })
     this.#grid.addEventListener('click', this.#onSelect, { signal: this.#events.signal })
-    this.#clear = this.#button('sdp-calendar__action sdp-period__clear', '', () => this.#commit(null, 'clear'))
+    this.#clear = this.#button('sdp-calendar__action sdp-period__clear', '', event => { if (!event.defaultPrevented) this.#commit(null, 'clear') })
     root.append(header, this.#grid, this.#clear)
     root.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || shouldIgnoreKey(event) || !this.backToMonths()) return
@@ -231,7 +231,7 @@ export class PeriodPicker {
 
   #assertAlive(): void { if (this.#destroyed) throw new Error('PeriodPicker has been destroyed') }
 
-  #button(className: string, label: string, action?: () => void): HTMLButtonElement {
+  #button(className: string, label: string, action?: (event: MouseEvent) => void): HTMLButtonElement {
     const button = this.#document.createElement('button')
     button.type = 'button'
     button.className = className

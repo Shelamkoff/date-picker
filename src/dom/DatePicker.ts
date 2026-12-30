@@ -782,8 +782,8 @@ export class DatePicker {
   }
 
   #handleTriggerClick = (): void => this.toggle()
-  #handleClearClick = (): void => this.clear()
-  #handleNowClick = (): void => this.selectNow()
+  #handleClearClick = (event: MouseEvent): void => { if (!event.defaultPrevented) this.clear() }
+  #handleNowClick = (event: MouseEvent): void => { if (!event.defaultPrevented) this.selectNow() }
 
   #handleKeydown = (event: KeyboardEvent): void => {
     if (shouldIgnoreKey(event) || this.#view.inline || event.key !== 'Escape' || !this.#controller.isOpen) return
