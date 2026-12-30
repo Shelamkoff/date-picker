@@ -131,6 +131,59 @@ function createCalendarLabels(locale: string): CalendarLabels {
   }
 }
 
+// Replacing a focused date can synchronously run a host blur listener.
+// Observe the actual surviving focus through each enclosing shadow boundary,
+// without inspecting another document or leaving open-lifetime listeners.
+function observeGridFocus(grid: HTMLElement, active: Element | null): { lost: () => boolean; release: () => void } | null {
+  const document = grid.ownerDocument
+  if (!active || !document.hasFocus()) return null
+  let node = grid.getRootNode()
+  if (!('activeElement' in node) || node.activeElement !== active) return null
+  const scopes: Array<{ root: Document | ShadowRoot; before: Element | null }> = []
+  for (;;) {
+    const root = node as Document | ShadowRoot
+    scopes.push({ root, before: root.activeElement })
+    if (!('host' in root)) break
+    node = root.host.getRootNode()
+  }
+  let redirected: { root: Document | ShadowRoot; element: Element } | undefined
+  const rememberFocus = (event: Event): void => {
+    const root = event.currentTarget as Document | ShadowRoot
+    const element = root.activeElement
+    if (element && element === event.target) redirected = { root, element }
+  }
+  const attached: Array<Document | ShadowRoot> = []
+  const release = (): void => {
+    const errors: unknown[] = []
+    for (const root of attached.splice(0)) {
+      try { root.removeEventListener('focusin', rememberFocus, true) }
+      catch (error) { errors.push(error) }
+    }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length > 1) throw new AggregateError(errors, 'Calendar focus capture cleanup failed')
+  }
+  try {
+    for (const { root } of scopes) {
+      attached.push(root)
+      root.addEventListener('focusin', rememberFocus, true)
+    }
+  } catch (error) {
+    try { release() }
+    catch (cleanup) { throw new AggregateError([error, cleanup], 'Calendar focus capture setup failed') }
+    throw error
+  }
+  return {
+    lost: () => document.hasFocus()
+      && !(redirected && redirected.root.activeElement === redirected.element)
+      && scopes.every(({ root, before }, index) => {
+        const focused = root.activeElement
+        return !focused || focused === document.body || focused === document.documentElement
+          || (index > 0 && focused === before)
+      }),
+    release,
+  }
+}
+
 const SELECTION_OPTION_KEYS = [
   'mode', 'minDate', 'maxDate', 'disabledDate', 'maxSelections', 'minRangeDays',
   'maxRangeDays', 'rangeValidationBudget', 'weekStartsOn', 'fixedWeeks', 'now',
@@ -901,7 +954,10 @@ export class CalendarDatePicker {
           model.setMonth(year, month) || (model.year === year && model.month === month),
         { focusedDay: index })
         if (!rendered) return
-        this.#dayByOrdinal(index)?.focus()
+        // A cross-month render may have transferred focus to a surviving
+        // host control. Only continue keyboard navigation if the grid kept
+        // its focus ownership.
+        if (this.#document.hasFocus() && this.#dayButton(this.#activeElement())) this.#dayByOrdinal(index)?.focus()
         return
       }
     })
@@ -1120,6 +1176,10 @@ export class CalendarDatePicker {
     }
     const active = this.#activeElement()
     const ordinal = active && this.#grids.contains(active) ? Number((active as HTMLElement).dataset.dayOrdinal) : NaN
+    const revision = this.#mutationRevision
+    const focus = Number.isFinite(ordinal) ? observeGridFocus(this.#grids, active) : null
+    const wasReplacing = this.#replacingGrid
+    let departed = false
     this.#replacingGrid = true
     try {
       this.#renderGrid(month, this.#grid, title)
@@ -1129,12 +1189,24 @@ export class CalendarDatePicker {
         this.#renderGrid(next, this.#nextGrid, nextTitle)
       } else this.#nextGrid.replaceChildren()
       this.#repairRovingFocus()
-      if (Number.isFinite(ordinal)) {
-        const previous = this.#dayByOrdinal(ordinal)
-        const target = previous && !previous.disabled ? previous : this.#calendarFocusTarget()
-        target.focus({ preventScroll: true })
+      if (focus && !this.#destroyed && revision === this.#mutationRevision) {
+        const lost = focus.lost()
+        focus.release()
+        if (lost) {
+          const previous = this.#dayByOrdinal(ordinal)
+          const target = previous && !previous.disabled ? previous : this.#calendarFocusTarget()
+          target.focus({ preventScroll: true })
+        } else {
+          departed = !this.element.contains(this.#activeElement())
+        }
       }
-    } finally { this.#replacingGrid = false }
+    } finally {
+      try { focus?.release() }
+      finally { this.#replacingGrid = wasReplacing }
+    }
+    // Focusout intentionally ignores transient focus loss during a grid
+    // rebuild. Apply its normal outside-focus check after a real transfer.
+    if (departed && !this.#destroyed && revision === this.#mutationRevision) this.#onFocusOut()
   }
 
   #renderGrid(month: CalendarMonth, grid: HTMLDivElement, title: string): void {
