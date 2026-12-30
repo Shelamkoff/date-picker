@@ -126,6 +126,40 @@ function mountInput<Value>(host: HTMLElement, options: {
   let releaseOutside: (() => void) | undefined
   let releaseValueWatch: (() => void) | undefined
   let anchorObserver: ResizeObserver | undefined
+  // The host and the editable draft own independent messages. Native
+  // validation exposes only one custom error, so keep the application's
+  // message first until the application explicitly clears it.
+  const nativeSetCustomValidity = input.setCustomValidity
+  let applicationError = ''
+  let draftError = ''
+  let validityReleased = false
+  function applyValidity(): void {
+    nativeSetCustomValidity.call(input, applicationError || draftError)
+  }
+  function setCustomValidity(this: HTMLInputElement, message: string): void {
+    if (validityReleased || this !== input || arguments.length === 0) {
+      Reflect.apply(nativeSetCustomValidity, this, arguments)
+      return
+    }
+    // Match native DOMString conversion, including an explicit undefined
+    // and a throwing Symbol, without evaluating an accessor twice.
+    applicationError = `${message}`
+    applyValidity()
+  }
+  Object.defineProperty(input, 'setCustomValidity', {
+    configurable: true, writable: true, value: setCustomValidity,
+  })
+  function setDraftError(message: string): void {
+    draftError = message
+    applyValidity()
+  }
+  function releaseValidity(): void {
+    validityReleased = true
+    if (Object.getOwnPropertyDescriptor(input, 'setCustomValidity')?.value === setCustomValidity) {
+      Reflect.deleteProperty(input, 'setCustomValidity')
+      nativeSetCustomValidity.call(input, applicationError)
+    }
+  }
   function watchInvalidValue() {
     // Native validation runs before submit. A script correcting .value
     // without an input event must be able to clear our stale custom error.
@@ -148,7 +182,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     invalidDraft = value
     if (value) watchInvalidValue()
     else releaseValueWatch?.()
-    input.setCustomValidity(value ? options.invalidMessage ?? 'Enter an available value.' : '')
+    setDraftError(value ? options.invalidMessage ?? 'Enter an available value.' : '')
     if (value) input.setAttribute('aria-invalid', 'true')
     else input.removeAttribute('aria-invalid')
   }
@@ -259,13 +293,16 @@ function mountInput<Value>(host: HTMLElement, options: {
   function commit() {
     flushResets()
     // Disabled controls (including descendants of a disabled fieldset, except
-    // its first legend) are omitted by the native form. A stale custom error
-    // must not block submission, nor should an excluded draft be committed.
-    if (input.matches(':disabled')) return true
-    if (input.readOnly || destroyed || committing) return input.validity.valid
+    // its first legend) are omitted by the native form. Read-only controls
+    // are also barred from native validation. Their custom errors must not
+    // block submission, nor should their drafts be committed.
+    if (input.matches(':disabled') || input.readOnly) return true
+    if (destroyed || committing) return input.validity.valid
     // A host or the browser may update the text without firing an input event.
     if (input.value !== draftText) readDraft()
-    if (!dirty) return input.validity.valid
+    // This result describes the draft, not native constraints. The submit
+    // handler separately respects noValidate / formNoValidate.
+    if (!dirty) return true
     committing = true
     try {
       const value = options.parse(draftText.trim(), widget.value)
@@ -358,7 +395,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     // Native reset does not clear custom validity. Temporarily release our
     // validation error so a subsequent requestSubmit can reach its submit
     // handler. A canceled reset restores the error before accepting a submit.
-    if (invalidDraft) input.setCustomValidity('')
+    if (invalidDraft) setDraftError('')
     const settle = () => {
       if (destroyed) return
       // DOM clears event.target after dispatch for events inside shadow trees.
@@ -457,6 +494,8 @@ function mountInput<Value>(host: HTMLElement, options: {
       for (const task of resetTasks.keys()) clearTimeout(task)
       resetTasks.clear()
       releaseValueWatch?.()
+      if (invalidDraft) input.removeAttribute('aria-invalid')
+      releaseValidity()
       events.abort()
       releaseOutside?.()
       releaseOutside = undefined
