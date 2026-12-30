@@ -146,7 +146,7 @@ export class WheelColumn {
 
   setItems(items: readonly WheelItem[], value: number, locale = this.#locale): void {
     this.#locale = locale
-    this.#clearInput()
+    const discardedPreview = this.#clearInput()
     const sameItems = wheelItemsEqual(this.#items, items)
     const valueChanged = this.#value !== value
 
@@ -155,8 +155,10 @@ export class WheelColumn {
       if (valueChanged) {
         this.cancelPendingSelection()
         this.#updateSelectionState()
-        if (this.#interactive) this.#queueRecenter()
       }
+      // A discarded typing preview may have centered an uncommitted option
+      // even when the committed value and options have not changed.
+      if (this.#interactive && (valueChanged || discardedPreview)) this.#queueRecenter()
       return
     }
 

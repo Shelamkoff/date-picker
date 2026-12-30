@@ -78,8 +78,8 @@ test('editable inputs do not commit or discard drafts on canceled keyboard event
   } finally { await page.close() }
 })
 
-async function mountTypingWheel(page, { kind = 'day', loop = false } = {}) {
-  await page.evaluate(async ({ kind, loop }) => {
+async function mountTypingWheel(page, { kind = 'day', loop = false, inline = true } = {}) {
+  await page.evaluate(async ({ kind, loop, inline }) => {
     window.typingPicker?.destroy()
     document.querySelector('#typing-wheel-host')?.remove()
     const { DatePicker, TimePicker } = await import('./dist/index.js')
@@ -90,13 +90,14 @@ async function mountTypingWheel(page, { kind = 'day', loop = false } = {}) {
     window.typingKeys = []
     host.addEventListener('keydown', event => typingKeys.push([event.key, event.defaultPrevented, event.isTrusted]))
     window.typingPicker = kind === 'minutes'
-      ? new TimePicker(host, { inline: true, loop, value: '09:45', minuteStep: 1,
+      ? new TimePicker(host, { inline, loop, value: '09:45', minuteStep: 1,
         onChange: (value, reason) => typingChanges.push([value, reason]) })
-      : new DatePicker(host, { inline: true, loop, locale: 'en-US', monthDisplay: 'long',
+      : new DatePicker(host, { inline, loop, locale: 'en-US', monthDisplay: 'long',
         value: new Date(2026, kind === 'month' ? 2 : 5, 25),
         ...(kind === 'bounded-day' ? { minDate: new Date(2026, 5, 10), maxDate: new Date(2026, 5, 30) } : {}),
         onChange: (value, reason) => typingChanges.push([value.toISOString(), reason]) })
-  }, { kind, loop })
+    if (!inline) typingPicker.open()
+  }, { kind, loop, inline })
   const label = kind === 'minutes' ? 'Minutes' : kind === 'month' ? 'Month' : 'Day'
   const wheel = page.locator('#typing-wheel-host [role="listbox"][aria-label="' + label + '"]')
   await wheel.focus()
@@ -370,6 +371,74 @@ test('localized month aliases follow runtime locale even when custom labels do n
       const selected = await typingWheelState(period)
       assert.deepEqual([selected.value, selected.selected, selected.active, selected.changes],
         ['2026-12', '12', '12', [['2026-12', 'select']]])
+    }
+  } finally { await page.close() }
+})
+
+test('view-only updates discard keyboard previews without leaving a stale centered wheel', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC' })
+  try {
+    await openTypingPage(page)
+    for (const inline of [true, false]) for (const loop of [false, true]) for (const kind of ['day', 'minutes', 'month']) {
+      const wheel = await mountTypingWheel(page, { kind, loop, inline })
+      const before = await typingWheelState(wheel)
+      const context = kind + ':' + loop + ':' + inline
+      const digit = kind === 'minutes' ? '3' : '1'
+      await page.keyboard.press(digit)
+      await page.clock.runFor(64)
+      const preview = await typingWheelState(wheel)
+      assert.equal(preview.centered, digit, context)
+      assert.equal(preview.active, digit, context)
+      assert.equal(preview.buffer, digit, context)
+      assert.equal(preview.value, before.value, context)
+      assert.equal(preview.selected, before.selected, context)
+      await page.evaluate(() => typingPicker.update({ pickerLabel: 'Updated label' }))
+      await page.clock.runFor(800)
+      const after = await typingWheelState(wheel)
+      assert.deepEqual(after, { ...before, keys: [[digit, true, true]] }, context)
+      assert.equal(await wheel.evaluate(element => element.ownerDocument.activeElement === element), true, context)
+      await page.keyboard.press('Enter')
+      await page.clock.runFor(64)
+      assert.deepEqual(await typingWheelState(wheel), { ...after, keys: [[digit, true, true], ['Enter', true, true]] }, context)
+      await page.keyboard.press('ArrowDown')
+      await page.clock.runFor(64)
+      const next = await typingWheelState(wheel)
+      const expected = String(Number(before.selected) + 1)
+      assert.deepEqual([next.centered, next.active, next.selected, next.buffer], [expected, expected, expected, null], context)
+      const expectedValue = { day: '2026-06-26T00:00:00.000Z', month: '2026-04-25T00:00:00.000Z', minutes: '09:46' }[kind]
+      assert.equal(next.value, expectedValue, context)
+      assert.deepEqual(next.changes, [[expectedValue, 'select']], context)
+    }
+  } finally { await page.close() }
+})
+
+test('view updates retain pending non-preview scroll and recenter replaced typing labels', async () => {
+  const page = await browser.newPage({ timezoneId: 'UTC', reducedMotion: 'reduce' })
+  try {
+    await openTypingPage(page)
+    for (const loop of [false, true]) {
+      const wheel = await mountTypingWheel(page, { loop })
+      const pending = await wheel.evaluate(element => {
+        const consumed = !element.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }))
+        typingPicker.update({ pickerLabel: 'Updated label' })
+        return { consumed, settling: element.classList.contains('is-settling'), value: typingPicker.value.getDate() }
+      })
+      assert.deepEqual(pending, { consumed: true, settling: true, value: 25 })
+      await page.clock.runFor(200)
+      const result = await typingWheelState(wheel)
+      assert.deepEqual([result.centered, result.active, result.selected, result.value, result.changes],
+        ['26', '26', '26', '2026-06-26T00:00:00.000Z', [['2026-06-26T00:00:00.000Z', 'select']]])
+
+      const month = await mountTypingWheel(page, { kind: 'month', loop })
+      await page.keyboard.press('1')
+      const preview = await typingWheelState(month)
+      assert.equal(preview.buffer, '1')
+      await page.evaluate(() => typingPicker.update({ monthDisplay: 'numeric' }))
+      await page.clock.runFor(800)
+      const updated = await typingWheelState(month)
+      assert.deepEqual([updated.centered, updated.active, updated.selected, updated.buffer, updated.changes],
+        ['3', '3', '3', null, []])
+      assert.equal(await month.locator('[aria-selected="true"]').textContent(), '3')
     }
   } finally { await page.close() }
 })
