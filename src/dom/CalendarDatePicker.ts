@@ -989,6 +989,7 @@ export class CalendarDatePicker {
         if (this.#destroyed || revision !== this.#mutationRevision) return
         if (nextVisible && button.getAttribute('aria-hidden') !== 'true') button.setAttribute('aria-hidden', 'true')
         else if (!nextVisible && button.hasAttribute('aria-hidden')) button.removeAttribute('aria-hidden')
+        this.#syncDayCellSelection(button)
       }
     }
     const buttons = this.#visibleDayButtons()
@@ -1281,9 +1282,8 @@ export class CalendarDatePicker {
     const cell = this.#document.createElement('div')
     cell.className = 'sdp-calendar__cell'
     cell.setAttribute('role', 'gridcell')
-    // An inclusive completed range selects its interior days as well as both
-    // endpoints. A hover preview is not committed selection.
-    cell.setAttribute('aria-selected', String(day.selected || (day.inRange && !day.preview)))
+    // Keep an empty outside-day cell for the grid's column geometry, but
+    // do not announce a selection for a date that is not represented here.
     if (day.outside && !this.#view.showOutsideDays) return cell
     const element = this.#document.createElement('button')
     element.type = 'button'
@@ -1315,7 +1315,22 @@ export class CalendarDatePicker {
       else element.setAttribute('aria-label', `${day.year}-${String(day.month).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`)
     }
     cell.append(element)
+    this.#syncDayCellSelection(element)
     return cell
+  }
+
+  #syncDayCellSelection(button: HTMLButtonElement): void {
+    const cell = button.parentElement
+    if (!cell) return
+    if (button.getAttribute('aria-hidden') === 'true') {
+      cell.removeAttribute('aria-selected')
+      return
+    }
+    // A completed inclusive range selects its interior as well as both
+    // endpoints; a pending hover preview is not a committed selection.
+    const selected = String(button.classList.contains('is-selected')
+      || (button.classList.contains('is-in-range') && !button.classList.contains('is-preview')))
+    if (cell.getAttribute('aria-selected') !== selected) cell.setAttribute('aria-selected', selected)
   }
 
   #handleOutsidePointer = (event: PointerEvent, inside: boolean): void => {
