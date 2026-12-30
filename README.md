@@ -282,7 +282,7 @@ The calendar uses locale-native numerals for day, year and ISO week labels, and 
 
 An effectively disabled editable field (including a native disabled fieldset, outside its first legend) cannot open its panel or accept new user selections from an already open panel. Explicit assignments to the binding's value remain supported.
 
-After a calendar or period selection, focus normally returns to the editable field. If `onChange` moves focus to the next control, the picker leaves it there.
+After a calendar or period selection, focus normally returns to the editable field. If `onChange` moves focus to the next control, the picker leaves it there. Enter and outside interactions close only their original panel after committing a text draft. A panel explicitly reopened in that commit's `onChange` callback stays open until a subsequent close or outside event.
 
 ```ts
 import { createDatePickerInput, createPeriodPicker } from '@shelamkoff/date-picker'

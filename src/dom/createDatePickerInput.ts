@@ -312,7 +312,14 @@ function mountInput<Value>(host: HTMLElement, options: {
     if (destroyed || (!open && isDraftClean())) return
     event.preventDefault(); event.stopPropagation(); revision++; sync(widget.value); close(); input.focus({ preventScroll: true })
   }, listen)
-  const outside = (_event: Event, inside: boolean) => { if (!destroyed && !inside) { commit(); close() } }
+  const outside = (_event: Event, inside: boolean) => {
+    if (destroyed || inside) return
+    const lifetime = popupLifetime
+    commit()
+    // A draft's change callback may close and reopen the field. This
+    // interaction only owns the original popup, not the new lifetime.
+    if (!destroyed && popupLifetime === lifetime) close()
+  }
   const submit = (event: Event) => {
     const form = input.form
     if (!form || event.defaultPrevented || event.target !== form || destroyed) return
