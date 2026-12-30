@@ -11,7 +11,8 @@ export function createDatePickerWidget(host: HTMLElement, options: CalendarPicke
 export function createDatePickerWidget(host: HTMLElement, options: TimePickerConfiguration): TimePicker
 export function createDatePickerWidget(host: HTMLElement, options?: WheelPickerConfiguration): DatePicker
 export function createDatePickerWidget(host: HTMLElement, options: WheelPickerConfiguration | CalendarPickerConfiguration | TimePickerConfiguration = {}): DatePicker | CalendarDatePicker | TimePicker {
-  if (options.view === 'calendar') return new CalendarDatePicker(host, options)
-  if (options.view === 'time') return new TimePicker(host, options)
+  const { view } = options
+  if (view === 'calendar') return new CalendarDatePicker(host, options)
+  if (view === 'time') return new TimePicker(host, options)
   return new DatePicker(host, options)
 }

@@ -240,3 +240,22 @@ test('Gregorian calendar day names include the era for year zero and earlier', a
     await page.close()
   }
 })
+
+test('widget factory uses the view selected at construction for a structural time configuration', async () => {
+  const result = await page.evaluate(async () => {
+    const { createDatePickerWidget } = await import('./dist/index.js')
+    const host = document.createElement('div')
+    document.body.append(host)
+    try {
+      // A lazy settings provider supplies the next requested view on access.
+      const views = ['time', 'wheel']
+      const options = Object.assign(Object.create({ get view() { return views.shift() } }), { value: '09:30' })
+      const picker = createDatePickerWidget(host, options)
+      try {
+        picker.setValue('10:45')
+        return [picker.value, views]
+      } finally { picker.destroy() }
+    } finally { host.remove() }
+  })
+  assert.deepEqual(result, ['10:45', ['wheel']])
+})
