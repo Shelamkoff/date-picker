@@ -1,4 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
+import { reconcilePickerSubmit, registerFormSubmitParticipant, type FormSubmitParticipant } from './form-submission.js'
 import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
 import { UnavailableSelectionError, type CalendarSelectionValue } from '../core/calendar-selection.js'
 import { isValidDate, normalizeBounds } from '../core/calendar.js'
@@ -374,20 +375,22 @@ function mountInput<Value>(host: HTMLElement, options: {
     // interaction only owns the original popup, not the new lifetime.
     if (!destroyed && popupLifetime === lifetime) close()
   }
+  const submitParticipant: FormSubmitParticipant = {
+    input,
+    belongsTo: form => !destroyed && input.form === form,
+    commit: () => {
+      // A submit triggered inside a non-submit change callback cannot settle
+      // its still-running draft. Never attempt to recurse into that callback.
+      if (committing && !input.matches(':disabled') && !input.readOnly && !isDraftClean()) return false
+      return commit()
+    },
+    needsCommit: () => [...resetTasks.values()].some(task => task.event.eventPhase === 0)
+      || (!input.matches(':disabled') && !input.readOnly && !isDraftClean()),
+  }
   const submit = (event: Event) => {
     const form = input.form
     if (!form || event.defaultPrevented || event.target !== form || destroyed) return
-    const submitter = (event as SubmitEvent).submitter
-    const validate = !form.noValidate && !(submitter && 'formNoValidate' in submitter && submitter.formNoValidate)
-    try {
-      const accepted = commit()
-      // Native validation saw the raw text before submit. Committing that
-      // draft can normalize it to a value that violates a native constraint.
-      if (!accepted || (validate && !destroyed && input.form === form && input.willValidate && !input.validity.valid)) {
-        event.preventDefault()
-        input.reportValidity()
-      }
-    } catch (error) { event.preventDefault(); throw error }
+    reconcilePickerSubmit(document, event, form, submitParticipant)
   }
   const reset = (event: Event) => {
     const form = input.form
@@ -483,6 +486,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   bindEventRoot()
   window?.addEventListener('resize', position, listen)
   window?.addEventListener('scroll', position, { ...listen, capture: true })
+  const releaseSubmitParticipant = registerFormSubmitParticipant(document, submitParticipant)
 
   return {
     element, input,
@@ -499,6 +503,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     destroy() {
       if (destroyed) return
       destroyed = true; revision++
+      releaseSubmitParticipant()
       for (const task of resetTasks.keys()) clearTimeout(task)
       resetTasks.clear()
       releaseValueWatch?.()
