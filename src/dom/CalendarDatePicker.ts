@@ -301,6 +301,7 @@ export class CalendarDatePicker {
   #labels: { locale: string; value: CalendarLabels } | undefined
   #positionFrame: number | null = null
   #resizeObserver: ResizeObserver | undefined
+  readonly #unavailableOutsideDays = new WeakSet<HTMLButtonElement>()
   #listening = false
   #releasePointerDown: (() => void) | null = null
   #releaseShadowScroll: (() => void) | null = null
@@ -934,8 +935,33 @@ export class CalendarDatePicker {
   #repairRovingFocus(restoreFocus = false): void {
     if (this.#destroyed || !this.isOpen || this.#period || !this.#grid.getClientRects().length) return
     const active = this.#activeElement()
+    const nextVisible = this.#nextGrid.getClientRects().length > 0
+    const revision = this.#mutationRevision
+    const activeDay = this.#dayButton(active)
+    // On expansion, move a focused outside day before disabling it. Some
+    // browsers defer native blur until after the resize callback. Focus the
+    // same represented day if possible; a host blur listener may redirect it.
+    if (this.#view.months === 2 && nextVisible && activeDay
+      && this.#grid.contains(activeDay) && activeDay.classList.contains('is-outside') && !activeDay.disabled) {
+      const interior = this.#visibleDayButtons().filter(button => !button.classList.contains('is-outside'))
+      const target = interior.find(button => button.dataset.dayOrdinal === activeDay.dataset.dayOrdinal)
+        ?? interior.find(button => button.classList.contains('is-selected'))
+        ?? interior[0] ?? (!this.#previous.disabled ? this.#previous : !this.#next.disabled ? this.#next : this.#grid)
+      target.focus({ preventScroll: true })
+      if (this.#destroyed || revision !== this.#mutationRevision) return
+    }
+    if (this.#view.months === 2) {
+      for (const button of this.#grid.querySelectorAll<HTMLButtonElement>('.sdp-calendar__day.is-outside')) {
+        const disabled = nextVisible || this.#view.disabled || this.#unavailableOutsideDays.has(button)
+        if (button.disabled !== disabled) button.disabled = disabled
+        if (this.#destroyed || revision !== this.#mutationRevision) return
+        if (nextVisible && button.getAttribute('aria-hidden') !== 'true') button.setAttribute('aria-hidden', 'true')
+        else if (!nextVisible && button.hasAttribute('aria-hidden')) button.removeAttribute('aria-hidden')
+      }
+    }
     const buttons = this.#visibleDayButtons()
-    const activeButton = buttons.find(button => button === active)
+    const focused = this.#activeElement()
+    const activeButton = buttons.find(button => button === focused)
     const target = activeButton
       ?? buttons.find(button => Number(button.dataset.dayOrdinal) === this.#focusedDay)
       ?? buttons.find(button => !button.classList.contains('is-outside') && button.classList.contains('is-selected'))
@@ -1235,6 +1261,7 @@ export class CalendarDatePicker {
     element.dataset.dayOrdinal = String(ordinal)
     // Read-only dates remain focusable for keyboard navigation and screen readers.
     const duplicate = day.outside && this.#view.months === 2
+    if (duplicate && day.disabled) this.#unavailableOutsideDays.add(element)
     element.disabled = day.disabled || this.#view.disabled || duplicate
     if (duplicate) element.setAttribute('aria-hidden', 'true')
     if (this.#view.readOnly) element.setAttribute('aria-disabled', 'true')
