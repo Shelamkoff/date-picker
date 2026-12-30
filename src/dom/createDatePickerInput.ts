@@ -143,7 +143,15 @@ function mountInput<Value>(host: HTMLElement, options: {
     }
     // Match native DOMString conversion, including an explicit undefined
     // and a throwing Symbol, without evaluating an accessor twice.
-    applicationError = `${message}`
+    const converted = `${message}`
+    // Host coercion can retire the binding before conversion returns. The
+    // outstanding native call still owns its already converted message,
+    // but no longer owns the picker's draft state.
+    if (validityReleased) {
+      nativeSetCustomValidity.call(input, converted)
+      return
+    }
+    applicationError = converted
     applyValidity()
   }
   Object.defineProperty(input, 'setCustomValidity', {

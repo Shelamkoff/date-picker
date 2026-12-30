@@ -180,3 +180,63 @@ test('draft and application errors remain independent during canceled resets, na
     assert.deepEqual(destroyed, { before: 'Same error', after: '', custom: false, ownMethod: false, ariaInvalid: null })
   } finally { await browser.close() }
 })
+
+test('native validity coercion can destroy the binding without restoring a retired picker error', async () => {
+  const { browser, url } = await launchTestBrowser()
+  try {
+    const page = await browser.newPage({ timezoneId: 'UTC' })
+    await page.goto(url)
+    for (const { view, initial } of cases) {
+      for (const scenario of ['clear', 'clearWithoutApplicationError', 'replace', 'throw']) {
+        await page.evaluate(async ({ view, initial }) => {
+          const { createDatePickerInput } = await import('./dist/index.js')
+          const host = document.createElement('div')
+          document.body.replaceChildren(host)
+          const value = view === 'wheel' || view === 'calendar' ? new Date(initial + 'T00:00:00') : initial
+          window.field = createDatePickerInput(host, { view, value, format: 'iso', invalidMessage: 'Picker draft error' })
+        }, { view, initial })
+        const input = page.locator('.sdp-date-input__field')
+        await input.fill('not available')
+        await input.press('Enter')
+        const observed = await page.evaluate(scenario => {
+          const retained = field.input
+          const draft = retained.validationMessage
+          if (scenario !== 'clearWithoutApplicationError') retained.setCustomValidity('Application error')
+          const before = retained.validationMessage
+          let coercions = 0
+          let threw = false
+          const failure = new Error('Host coercion failure')
+          try {
+            retained.setCustomValidity({
+              toString() {
+                coercions++
+                field.destroy()
+                if (scenario === 'throw') throw failure
+                if (scenario === 'clear') retained.setCustomValidity('Nested native error')
+                return scenario === 'replace' ? 'Replacement application error' : ''
+              },
+            })
+          } catch (error) {
+            if (error !== failure) throw error
+            threw = true
+          }
+          const result = {
+            draft, before, coercions, threw,
+            after: retained.validationMessage, custom: retained.validity.customError, valid: retained.validity.valid,
+            ownMethod: Object.hasOwn(retained, 'setCustomValidity'),
+            nativeMethod: retained.setCustomValidity === HTMLInputElement.prototype.setCustomValidity,
+            connected: retained.isConnected, ariaInvalid: retained.getAttribute('aria-invalid'),
+          }
+          retained.setCustomValidity('')
+          return { ...result, nativeClear: retained.validationMessage }
+        }, scenario)
+        const after = scenario === 'replace' ? 'Replacement application error' : scenario === 'throw' ? 'Application error' : ''
+        assert.deepEqual(observed, {
+          draft: 'Picker draft error', before: scenario === 'clearWithoutApplicationError' ? 'Picker draft error' : 'Application error',
+          coercions: 1, threw: scenario === 'throw', after, custom: Boolean(after), valid: !after,
+          ownMethod: false, nativeMethod: true, connected: false, ariaInvalid: null, nativeClear: '',
+        }, view + '/' + scenario)
+      }
+    }
+  } finally { await browser.close() }
+})
