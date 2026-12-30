@@ -1,4 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
+import { nextGeneratedId } from './generated-id.js'
 import { captureFocusOwner } from './focus-ownership.js'
 import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
 import {
@@ -97,14 +98,6 @@ export interface DatePickerChangeDetail {
 
 const PICKER_ID_KEY = Symbol.for('@shelamkoff/date-picker/instance-id')
 
-function nextPickerId(document: Document): number {
-  const registry = document as Document & { [PICKER_ID_KEY]?: number }
-  const current = registry[PICKER_ID_KEY]
-  const next = Number.isSafeInteger(current) && (current ?? 0) >= 0 ? (current as number) + 1 : 1
-  registry[PICKER_ID_KEY] = next
-  return next
-}
-
 const CORE_OPTION_KEYS = [
   'enableTime',
   'minDate',
@@ -197,7 +190,7 @@ export class DatePicker {
     this.#controller = new DatePickerController(this.#view.timeOnly ? { ...options, enableTime: true } : options, options.value ?? null)
     if (this.#view.inline) this.#controller.open()
 
-    const id = nextPickerId(this.#document)
+    const id = nextGeneratedId(host, PICKER_ID_KEY, id => ({ ids: [`sdp-value-${id}`, `sdp-popover-${id}`] }), this.#view.triggerId)
     this.#valueId = `sdp-value-${id}`
     this.#popoverId = `sdp-popover-${id}`
 
@@ -505,6 +498,7 @@ export class DatePicker {
   #createWheel(label: string, width: string, part: DatePart): WheelColumn {
     return new WheelColumn({
       document: this.#document,
+      idHost: this.host,
       ariaLabel: label,
       columnWidth: width,
       loop: this.#view.loop,

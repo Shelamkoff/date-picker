@@ -1,4 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
+import { nextGeneratedId } from './generated-id.js'
 import { WheelMotion } from './WheelMotion.js'
 
 export interface WheelItem {
@@ -10,6 +11,7 @@ export interface WheelItem {
 
 export interface WheelColumnOptions {
   readonly document?: Document
+  readonly idHost?: HTMLElement
   readonly ariaLabel: string
   readonly columnWidth?: string
   readonly itemHeight?: number
@@ -32,14 +34,6 @@ const INPUT_COMMIT_DELAY = 700
 const COMPATIBILITY_CLICK_DELAY = 700
 const POSITION_EPSILON = 0.5
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock'])
-
-function nextWheelId(document: Document): number {
-  const registry = document as Document & { [WHEEL_ID_KEY]?: number }
-  const current = registry[WHEEL_ID_KEY]
-  const next = Number.isSafeInteger(current) && (current ?? 0) >= 0 ? (current as number) + 1 : 1
-  registry[WHEEL_ID_KEY] = next
-  return next
-}
 
 export class WheelColumn {
   readonly element: HTMLDivElement
@@ -78,7 +72,8 @@ export class WheelColumn {
     this.#itemHeight = normalizeItemHeight(options.itemHeight)
     this.#visibleItems = normalizeVisibleItems(options.visibleItems)
     this.#onChange = options.onChange
-    this.#baseId = `sdp-wheel-${nextWheelId(this.#document)}`
+    const id = nextGeneratedId(options.idHost ?? ownerDocument, WHEEL_ID_KEY, id => ({ prefixes: [`sdp-wheel-${id}-option-`] }))
+    this.#baseId = `sdp-wheel-${id}`
 
     const element = this.#document.createElement('div')
     element.className = 'sdp-wheel'

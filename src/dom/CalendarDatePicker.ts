@@ -1,3 +1,4 @@
+import { nextGeneratedId } from './generated-id.js'
 import { shouldIgnoreKey } from './keyboard.js'
 import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
 import { captureFocusOwner, observeRetiringFocus } from './focus-ownership.js'
@@ -356,10 +357,7 @@ export class CalendarDatePicker {
       ...options, weekStartsOn: options.weekStartsOn ?? localeWeekStartsOn(this.#view.locale),
     })
     this.#model = new CalendarSelectionController(this.#selectionOptions, options.value)
-    const registry = document as Document & { [key: symbol]: number | undefined }
-    const lastId = registry[CalendarDatePicker.#idKey] ?? 0
-    const nextId = Number.isSafeInteger(lastId) && lastId >= 0 ? lastId + 1 : 1
-    registry[CalendarDatePicker.#idKey] = nextId
+    const nextId = nextGeneratedId(host, CalendarDatePicker.#idKey, id => ({ ids: [`sdp-calendar-${id}`, `sdp-calendar-${id}-period`] }))
     this.#id = `sdp-calendar-${nextId}`
 
     const create = <T extends keyof HTMLElementTagNameMap>(tag: T, className: string): HTMLElementTagNameMap[T] => {

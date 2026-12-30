@@ -84,6 +84,8 @@ The widget owns only the subtree it creates inside the supplied host. Calling `d
 
 Disabled inline wheels expose their disabled state to assistive technologies and leave the sequential Tab order; explicit programmatic value assignments remain available.
 
+Generated IDs for popup, calendar and wheel ARIA references avoid IDs already present in the containing document or shadow tree when a widget is created, including child widgets built before the editable input is mounted. Application-supplied IDs remain unchanged; later DOM ID edits must still preserve uniqueness.
+
 All user-facing labels and ARIA references can be overridden through `placeholder`, `nowLabel`, `clearLabel`, `pickerLabel`, `dayLabel`, `monthLabel`, `yearLabel`, `hourLabel`, `minuteLabel`, `ariaLabel`, `ariaLabelledby` and `ariaDescribedby`.
 
 ### Instance API

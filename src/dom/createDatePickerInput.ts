@@ -1,3 +1,4 @@
+import { nextGeneratedId, withGeneratedIdScope } from './generated-id.js'
 import { shouldIgnoreKey } from './keyboard.js'
 import { reconcilePickerSubmit, registerFormSubmitParticipant, type FormSubmitParticipant } from './form-submission.js'
 import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
@@ -52,13 +53,6 @@ interface Widget<Value> {
 
 // Independently loaded package copies must allocate IDs in the same document namespace.
 const PANEL_ID_KEY = Symbol.for('@shelamkoff/date-picker/input-panel-id')
-function nextPanelId(document: Document): string {
-  const registry = document as Document & { [PANEL_ID_KEY]?: number }
-  const id = (registry[PANEL_ID_KEY] ?? 0) + 1
-  registry[PANEL_ID_KEY] = id
-  return `sdp-date-input-panel-${id}`
-}
-
 function key(value: unknown): string {
   if (value === null || value === undefined) return ''
   if (isValidDate(value)) return 'date:' + value.getTime()
@@ -99,7 +93,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   const popup = document.createElement('div')
   popup.className = 'sdp-date-input__panel'
   if (!options.inline) {
-    popup.id = nextPanelId(document)
+    popup.id = `sdp-date-input-panel-${nextGeneratedId(host, PANEL_ID_KEY, id => ({ ids: [`sdp-date-input-panel-${id}`] }))}`
     input.setAttribute('role', 'combobox')
     input.setAttribute('aria-haspopup', 'dialog')
     input.setAttribute('aria-expanded', 'false')
@@ -202,7 +196,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     invalid(false)
     dirty = false
   }
-  const widget = options.create(popup, (value, reason) => {
+  const widget = withGeneratedIdScope(popup, host, () => options.create(popup, (value, reason) => {
     if (destroyed) return
     const before = committedKey
     sync(value)
@@ -220,7 +214,7 @@ function mountInput<Value>(host: HTMLElement, options: {
         input.focus({ preventScroll: true })
       }
     }
-  })
+  }))
   const baseline = widget.value
   try {
     sync(baseline)
