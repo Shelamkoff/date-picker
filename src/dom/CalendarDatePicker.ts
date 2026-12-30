@@ -113,11 +113,18 @@ function createCalendarLabels(locale: string): CalendarLabels {
   const full = weekdays.map(date => short.format(date))
   const twoLetters = full.map(label => Array.from(label).slice(0, 2).join(''))
   const narrowLabels = weekdays.map(date => narrow.format(date))
+  const compact = new Set(narrowLabels).size > new Set(twoLetters).size ? narrowLabels : twoLetters
+  // Some locales need more than two characters to distinguish weekdays (e.g.
+  // Portuguese quarta and quinta). Keep an already unique compact set; for
+  // collisions use the shortest distinguishing grapheme prefixes of short names.
+  const distinct = new Set(compact).size === full.length || new Set(full).size !== full.length
+    ? compact
+    : distinguishWeekdays(full, locale)
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'full', calendar: 'gregory', timeZone: 'UTC' })
   let beforeEra: Intl.DateTimeFormat | undefined
   return {
     full,
-    compact: new Set(narrowLabels).size > new Set(twoLetters).size ? narrowLabels : twoLetters,
+    compact: distinct,
     date: value => {
       if (value.getUTCFullYear() > 0) return date.format(value)
       // A Gregorian year-of-era without its era misidentifies astronomical
@@ -130,6 +137,21 @@ function createCalendarLabels(locale: string): CalendarLabels {
       return beforeEra.format(value)
     },
   }
+}
+
+function distinguishWeekdays(labels: readonly string[], locale: string): string[] {
+  // Intl.Segmenter is newer than our baseline Intl APIs. On older engines use
+  // the complete short labels instead of risking a split grapheme.
+  if (typeof Intl.Segmenter !== 'function') return [...labels]
+  const segmenter = new Intl.Segmenter(locale, { granularity: 'grapheme' })
+  return labels.map((label, index) => {
+    const graphemes = Array.from(segmenter.segment(label), item => item.segment)
+    for (let length = 2; length < graphemes.length; length += 1) {
+      const prefix = graphemes.slice(0, length).join('')
+      if (!labels.some((other, otherIndex) => otherIndex !== index && other.startsWith(prefix))) return prefix
+    }
+    return label
+  })
 }
 
 const SELECTION_OPTION_KEYS = [

@@ -591,6 +591,9 @@
   .sdp-calendar__grid.has-week-numbers .sdp-calendar__weekday[role='columnheader']::after {
     content: attr(data-compact);
     font-size: 0.75rem;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
 }
 
