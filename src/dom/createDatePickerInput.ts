@@ -158,8 +158,19 @@ function mountInput<Value>(host: HTMLElement, options: {
     const before = committedKey
     sync(value)
     const token = ++revision
+    const lifetime = popupLifetime
     if (before !== committedKey) options.onChange?.(value, reason)
-    if (!destroyed && revision === token && options.closeAfter?.(value, reason)) { close(); input.focus({ preventScroll: true }) }
+    // A selection callback may advance the form or reopen the panel. Only
+    // finish the original selection, and never take focus from its new owner.
+    if (!destroyed && revision === token && popupLifetime === lifetime && options.closeAfter?.(value, reason)) {
+      close()
+      const active = document.activeElement
+      const localFocus = (element.getRootNode() as Document | ShadowRoot).activeElement
+      const unclaimed = !active || active === document.body || active === document.documentElement
+      if (document.hasFocus() && (unclaimed || element.contains(localFocus))) {
+        input.focus({ preventScroll: true })
+      }
+    }
   })
   const baseline = widget.value
   try {

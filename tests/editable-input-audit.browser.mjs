@@ -887,3 +887,37 @@ test('native submission revalidates text normalized by an editable picker', asyn
     }
   } finally { await page.close() }
 })
+
+for (const view of ['calendar', 'period']) {
+  test(`editable ${view} selection returns focus unless onChange moved it to another field`, async () => {
+    const page = await browser.newPage({ timezoneId: 'UTC' })
+    try {
+      const fixture = new URL('input-selection-handoff.html', url).href
+      await page.route(fixture, route => route.fulfill({ contentType: 'text/html',
+        body: '<!doctype html><main></main><label>Next field <input id="next"></label>' }))
+      for (const tree of ['light', 'shadow']) for (const inline of [false, true]) for (const redirect of [false, true]) {
+        await page.goto(fixture)
+        await page.evaluate(async ({ view, tree, inline, redirect }) => {
+          const { createDatePickerInput } = await import('./dist/index.js')
+          const parent = document.querySelector('main')
+          const root = tree === 'shadow' ? parent.attachShadow({ mode: 'open' }) : parent
+          const host = root.appendChild(document.createElement('div'))
+          createDatePickerInput(host, {
+            view, format: 'iso', value: view === 'period' ? '2026-03' : new Date(2026, 2, 1),
+            options: { inline },
+            onChange() { if (redirect) document.querySelector('#next').focus() },
+          })
+        }, { view, tree, inline, redirect })
+        const input = page.locator('main input')
+        if (!inline) await input.click()
+        const next = view === 'period' ? page.locator('button[value="2026-04"]')
+          : page.getByRole('button', { name: 'Monday, March 2, 2026' })
+        await next.click()
+        const label = JSON.stringify({ view, tree, inline, redirect })
+        assert.equal(await input.inputValue(), view === 'period' ? '2026-04' : '2026-03-02', label)
+        assert.equal(await input.getAttribute('aria-expanded'), inline ? null : 'false', label)
+        assert.equal(await page.locator(redirect ? '#next' : 'main input').evaluate(el => el.matches(':focus')), true, label)
+      }
+    } finally { await page.close() }
+  })
+}
