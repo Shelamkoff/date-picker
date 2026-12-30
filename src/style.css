@@ -429,7 +429,7 @@
 .sdp-period__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.25rem; }
 .sdp-period__cell { position: relative; min-width: 0; min-height: 2.75rem; border: 0; border-radius: var(--sdp-radius-sm, 0.375rem); background: transparent; color: inherit; font: inherit; font-size: 0.8125rem; overflow-wrap: anywhere; cursor: pointer; }
 .sdp-period__cell[aria-current='date']::after { content: ''; position: absolute; inset-block-end: 0.25rem; inset-inline-start: calc(50% - 0.125rem); width: 0.25rem; height: 0.25rem; border-radius: 50%; background: currentColor; }
-.sdp-period__cell:hover:not(:disabled) { background: var(--sdp-surface-hover, #191c1e); }
+.sdp-period__cell:hover:not(:disabled):not([aria-pressed='true']) { background: var(--sdp-surface-hover, #191c1e); }
 .sdp-period__cell[aria-pressed='true'] { background: var(--sdp-selected-bg, #5fd17a); color: var(--sdp-selected-text, #000); }
 .sdp-period__cell:disabled { opacity: 0.4; cursor: not-allowed; }
 .sdp-period__cell:focus-visible { outline: 2px solid var(--sdp-focus, #d9fbe0); outline-offset: -2px; }
