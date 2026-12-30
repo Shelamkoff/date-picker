@@ -338,6 +338,7 @@ export class CalendarDatePicker {
   #releaseShadowScroll: (() => void) | null = null
   #replacingGrid = false
   #internalPointerId: number | null = null
+  #deferredPointerFocus = false
   #focusCheck: FocusCheck | undefined
   #id: string
   #explicitWeekStart: boolean
@@ -898,8 +899,12 @@ export class CalendarDatePicker {
 
   #onFocusOut = (): void => this.#queueFocusCheck()
 
-  #queueFocusCheck(checkDocument = false): void {
-    if (!this.#open || this.#replacingGrid || this.#internalPointerId !== null) return
+  #queueFocusCheck(checkDocument = false, claimedOnly = false): void {
+    if (!this.#open || this.#replacingGrid) return
+    if (this.#internalPointerId !== null) {
+      this.#deferredPointerFocus = true
+      return
+    }
     const previous = this.#focusCheck
     const pending: FocusCheck = {}
     this.#focusCheck = pending
@@ -913,7 +918,9 @@ export class CalendarDatePicker {
         this.#focusCheck = undefined
         if (!this.#open || this.#destroyed || this.#replacingGrid || this.#internalPointerId !== null) return
         const focus = this.#activeElement()
-        if ((checkDocument && !this.#document.hasFocus()) || !focus || !this.element.contains(focus)) this.close()
+        const unclaimed = !focus || focus === this.#document.body || focus === this.#document.documentElement
+        if ((checkDocument && !this.#document.hasFocus())
+          || ((!focus || !this.element.contains(focus)) && (!claimedOnly || !unclaimed))) this.close()
       }, 0)
       if (this.#focusCheck === pending) pending.handle = handle
       else clearTimeout(handle)
@@ -1365,15 +1372,29 @@ export class CalendarDatePicker {
     if (!this.#open) return
     if (inside) {
       this.#internalPointerId = event.pointerId
+      this.#deferredPointerFocus = false
       this.#clearFocusCheck()
       return
     }
     this.#internalPointerId = null
+    this.#deferredPointerFocus = false
     this.close()
   }
   #handleInternalPointerEnd = (event: PointerEvent): void => {
     if (this.#internalPointerId !== event.pointerId) return
     this.#internalPointerId = null
+    const deferred = this.#deferredPointerFocus
+    this.#deferredPointerFocus = false
+    if (!deferred) return
+    // A real focus transfer can occur while an internal pointer suppresses
+    // the focusout check. Reconcile it after the gesture, but do not treat
+    // unclaimed body focus from a blank internal click as a departure.
+    const focus = this.#activeElement()
+    const documentFocused = this.#document.hasFocus()
+    if (!documentFocused || (focus && focus !== this.#document.body
+      && focus !== this.#document.documentElement && !this.element.contains(focus))) {
+      this.#queueFocusCheck(!documentFocused, true)
+    }
   }
   #handleViewport = (): void => this.#queuePosition()
   #attachListeners(): void {
@@ -1398,6 +1419,7 @@ export class CalendarDatePicker {
       this.#document.removeEventListener('pointerup', this.#handleInternalPointerEnd, true)
       this.#document.removeEventListener('pointercancel', this.#handleInternalPointerEnd, true)
       this.#internalPointerId = null
+      this.#deferredPointerFocus = false
       const window = this.#document.defaultView
       window?.removeEventListener('resize', this.#handleViewport)
       window?.removeEventListener('scroll', this.#handleViewport, true)
