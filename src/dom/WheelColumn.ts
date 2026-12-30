@@ -17,6 +17,7 @@ export interface WheelColumnOptions {
   readonly itemHeight?: number
   readonly visibleItems?: number
   readonly loop?: boolean
+  readonly signedInput?: boolean
   readonly selectionAllowed?: (() => boolean) | undefined
   readonly onChange: (value: number) => void
   readonly onConfirm?: (value: number) => void
@@ -47,6 +48,7 @@ export class WheelColumn {
   #loop: boolean
   #itemHeight: number
   #visibleItems: number
+  readonly #signedInput: boolean
   readonly #selectionAllowed: (() => boolean) | undefined
   #onChange: (value: number) => void
   #onConfirm: ((value: number) => void) | undefined
@@ -56,6 +58,7 @@ export class WheelColumn {
   #inputTimer: ReturnType<typeof setTimeout> | undefined
   #inputBuffer = ''
   #inputPreviewIndex = -1
+  #inputPreviewValid = false
   #nativePreview: NativePreviewGesture | undefined
   #writeGeneration = 0
   #writing = false
@@ -75,6 +78,7 @@ export class WheelColumn {
     this.#loop = options.loop ?? false
     this.#itemHeight = normalizeItemHeight(options.itemHeight)
     this.#visibleItems = normalizeVisibleItems(options.visibleItems)
+    this.#signedInput = options.signedInput ?? false
     this.#selectionAllowed = options.selectionAllowed
     this.#onChange = options.onChange
     this.#onConfirm = options.onConfirm
@@ -690,7 +694,7 @@ export class WheelColumn {
       !event.ctrlKey
       && !event.metaKey
       && !event.altKey
-      && isWheelInputCharacter(event.key)
+      && (isWheelInputCharacter(event.key) || (this.#signedInput && isWheelMinusSign(event.key)))
     ) {
       if (this.#appendInput(event.key)) event.preventDefault()
       return
@@ -732,8 +736,10 @@ export class WheelColumn {
   }
 
   #appendInput(character: string): boolean {
+    if (this.#signedInput && isWheelMinusSign(character)) return this.#previewUnmatchedSignedInput(character)
+    const signed = this.#signedInput && hasWheelMinusPrefix(this.#inputBuffer)
     const attempts = this.#inputBuffer
-      ? [`${this.#inputBuffer}${character}`, character]
+      ? signed ? [`${this.#inputBuffer}${character}`] : [`${this.#inputBuffer}${character}`, character]
       : [character]
 
     for (const attempt of attempts) {
@@ -741,11 +747,16 @@ export class WheelColumn {
       if (!match) continue
       this.#inputBuffer = attempt
       this.#showInputPreview(match.index)
-      if (match.unique) this.#commitInput()
+      // Complete a signed entry only after the buffer is confirmed. A
+      // unique negative prefix can still be followed by an invalid digit.
+      if (match.unique && !hasWheelMinusPrefix(attempt)) this.#commitInput()
       else this.#scheduleInputCommit()
       return true
     }
 
+    // A signed entry owns its whole numeric draft. Never reinterpret an
+    // unavailable negative prefix as an unrelated positive digit.
+    if (signed) return this.#previewUnmatchedSignedInput(attempts[0]!)
     // Reject invalid input without leaving a non-selected option centered.
     if (this.#clearInput()) this.recenter()
     return false
@@ -754,20 +765,36 @@ export class WheelColumn {
   #setInput(input: string): void {
     const match = findWheelInputMatch(this.#items, input, this.#activeSourceIndex(), this.#locale)
     if (!match) {
+      if (this.#signedInput && hasWheelMinusPrefix(input)) {
+        this.#previewUnmatchedSignedInput(input)
+        return
+      }
       this.#clearInput()
       this.recenter()
       return
     }
     this.#inputBuffer = input
     this.#showInputPreview(match.index)
-    if (match.unique) this.#commitInput()
+    if (match.unique && !hasWheelMinusPrefix(input)) this.#commitInput()
     else this.#scheduleInputCommit()
   }
 
-  #showInputPreview(sourceIndex: number): void {
+  #previewUnmatchedSignedInput(input: string): boolean {
+    const sourceIndex = this.#activeSourceIndex()
+    if (sourceIndex < 0) return false
+    // Keep an incomplete minus or unavailable signed value editable,
+    // showing only the committed option as the noncommittable preview.
+    this.#inputBuffer = input
+    this.#showInputPreview(sourceIndex, false)
+    this.#scheduleInputCommit()
+    return true
+  }
+
+  #showInputPreview(sourceIndex: number, valid = true): void {
     this.#releaseNativePreview()
     this.#clearInputPreview()
     this.#inputPreviewIndex = sourceIndex
+    this.#inputPreviewValid = valid
     this.element.classList.add('is-typing')
     this.element.dataset.input = this.#inputBuffer
     for (const option of this.element.querySelectorAll<HTMLElement>(`[data-source-index="${sourceIndex}"]`)) {
@@ -789,6 +816,11 @@ export class WheelColumn {
   #commitInput(): void {
     const sourceIndex = this.#inputPreviewIndex
     if (sourceIndex < 0) return
+    if (!this.#inputPreviewValid) {
+      this.#clearInput()
+      this.recenter()
+      return
+    }
     this.#chooseSourceIndex(sourceIndex, true)
   }
 
@@ -806,6 +838,7 @@ export class WheelColumn {
     if (!this.#inputBuffer && !hadPreview) return false
     this.#inputBuffer = ''
     this.#inputPreviewIndex = -1
+    this.#inputPreviewValid = false
     this.element.classList.remove('is-typing')
     this.element.removeAttribute('data-input')
     this.#clearInputPreview()
@@ -859,8 +892,9 @@ function findWheelInputMatch(
   currentIndex: number,
   locale: string,
 ): WheelInputMatch | null {
-  const query = normalizeWheelInput(input, locale)
-  if (!query) return null
+  const magnitude = normalizeWheelInput(input, locale)
+  if (!magnitude) return null
+  const query = hasWheelMinusPrefix(input) ? `-${magnitude}` : magnitude
 
   const matches: number[] = []
   const exact: number[] = []
@@ -878,11 +912,24 @@ function findWheelInputMatch(
 }
 
 function wheelInputTokens(item: WheelItem, locale: string): readonly string[] {
+  const numericSign = item.value < 0 ? '-' : ''
+  const token = (label: string): string => {
+    const normalized = normalizeWheelInput(label, locale)
+    return normalized ? numericSign + normalized : ''
+  }
   return [...new Set([
-    normalizeWheelInput(String(item.value), locale),
-    normalizeWheelInput(item.label, locale),
-    ...(item.numericLabel ? [normalizeWheelInput(item.numericLabel, locale)] : []),
+    token(String(item.value)),
+    token(item.label),
+    ...(item.numericLabel ? [token(item.numericLabel)] : []),
   ].filter(Boolean))]
+}
+
+function isWheelMinusSign(value: string): boolean {
+  return value === '−' || value.normalize('NFKC') === '-'
+}
+
+function hasWheelMinusPrefix(value: string): boolean {
+  return isWheelMinusSign(value[0] ?? '')
 }
 
 function normalizeWheelInput(value: string, locale: string): string {

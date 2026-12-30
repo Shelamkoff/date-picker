@@ -529,6 +529,7 @@ export class DatePicker {
       ariaLabel: label,
       columnWidth: width,
       loop: this.#view.loop,
+      signedInput: part === 'year',
       selectionAllowed: this.#selectionAllowed,
       onChange: value => this.#selectPart(part, value),
       // A focused wheel always displays the draft. Confirming that same

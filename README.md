@@ -114,6 +114,8 @@ When a wheel has focus, type its value directly. Numeric input works for day, mo
 
 Multi-character values are buffered briefly. `Backspace` edits the buffer, `Delete` cancels it, `Enter` commits it immediately, and `Tab` commits before moving focus. Arrow keys, Page Up/Down, Home and End remain available. Invalid, disabled or unavailable values are not committed. If a pointer gesture abandons a pending typing preview without selecting or scrolling, the wheel recenters its last committed option.
 
+For a negative Gregorian year, type a leading ASCII minus (`-`) or Unicode minus (`−`) before its digits. The signed year stays buffered until confirmation or the typing timeout. A sign alone or an unavailable signed prefix is discarded rather than treated as a positive year.
+
 Month labels and the trigger value can be formatted independently:
 
 ```ts
