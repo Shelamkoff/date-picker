@@ -80,6 +80,8 @@ The widget owns only the subtree it creates inside the supplied host. Calling `d
 | `formatValue` | `(Date) => string` | built-in | Custom trigger formatter. |
 | `onChange` | `(Date \| null, reason) => void` | `null` | Called only when the value actually changes. |
 
+Disabled inline wheels expose their disabled state to assistive technologies and leave the sequential Tab order; explicit programmatic value assignments remain available.
+
 All user-facing labels and ARIA references can be overridden through `placeholder`, `nowLabel`, `clearLabel`, `pickerLabel`, `dayLabel`, `monthLabel`, `yearLabel`, `hourLabel`, `minuteLabel`, `ariaLabel`, `ariaLabelledby` and `ariaDescribedby`.
 
 ### Instance API

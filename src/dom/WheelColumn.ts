@@ -75,7 +75,8 @@ export class WheelColumn {
     element.setAttribute('role', 'listbox')
     element.setAttribute('aria-orientation', 'vertical')
     element.setAttribute('aria-label', options.ariaLabel)
-    element.tabIndex = 0
+    element.tabIndex = -1
+    element.setAttribute('aria-disabled', 'true')
     element.style.width = options.columnWidth ?? '4rem'
     element.style.setProperty('--sdp-item-height', `${this.#itemHeight}px`)
     this.element = element
@@ -181,7 +182,12 @@ export class WheelColumn {
   setInteractive(interactive: boolean): void {
     if (this.#destroyed || this.#interactive === interactive) return
     this.#interactive = interactive
-    if (!interactive) this.cancelPendingSelection()
+    this.element.tabIndex = interactive ? 0 : -1
+    if (interactive) this.element.removeAttribute('aria-disabled')
+    else {
+      this.element.setAttribute('aria-disabled', 'true')
+      this.cancelPendingSelection()
+    }
   }
 
   cancelPendingSelection(): void {
