@@ -295,14 +295,16 @@ export class PeriodPicker {
     const title = monthMode ? years(first) : `${years(first)} – ${years(last)}`
     this.#title.hidden = precision === 'month'
     this.#title.textContent = title
-    const captionRetirement = precision === 'year' && !disabled && focused === this.#yearToggle
+    const retiringCaption = precision === 'year' && focused === this.#yearToggle
+    const retiringClear = focused === this.#clear && (!this.#options.clearable || readOnly || !this.#value)
+    const controlRetirement = !disabled && (retiringCaption || retiringClear)
       ? observeRetiringFocus(this.element, focused) : null
     try {
       this.#yearToggle.hidden = precision === 'year'
       if (this.#destroyed || revision !== this.#renderRevision) return
       // Native blur can be deferred until layout when the caption is hidden.
       // Give the host its normal opportunity to transfer focus before fallback.
-      if (captionRetirement && this.#document.hasFocus() && activeElement() === this.#yearToggle) this.#yearToggle.blur()
+      if (retiringCaption && controlRetirement && this.#document.hasFocus() && activeElement() === this.#yearToggle) this.#yearToggle.blur()
       if (this.#destroyed || revision !== this.#renderRevision) return
       this.#yearToggle.disabled = Boolean(disabled)
       if (this.#destroyed || revision !== this.#renderRevision) return
@@ -315,7 +317,11 @@ export class PeriodPicker {
       this.#next.disabled = Boolean(disabled || this.#clampYear(last + 1) <= last)
       if (this.#destroyed || revision !== this.#renderRevision) return
       this.#clear.hidden = !this.#options.clearable
+      if (this.#destroyed || revision !== this.#renderRevision) return
       this.#clear.disabled = Boolean(disabled || readOnly || !this.#value)
+      if (this.#destroyed || revision !== this.#renderRevision) return
+      if (retiringClear && controlRetirement && this.#document.hasFocus() && activeElement() === this.#clear) this.#clear.blur()
+      if (this.#destroyed || revision !== this.#renderRevision) return
       this.#clear.textContent = this.#options.clearLabel ?? 'Clear'
       const today = new Date()
       const current = monthMode ? monthText(today.getFullYear(), today.getMonth() + 1) : yearText(today.getFullYear())
@@ -346,7 +352,7 @@ export class PeriodPicker {
       if (destination === 'caption') this.#yearToggle.focus({ preventScroll: true })
       else if (destination === 'grid') this.focus()
       else if (restore) focusable?.focus({ preventScroll: true })
-      else if (captionRetirement?.lost()) this.focus()
+      else if (controlRetirement?.lost()) this.focus()
       // The active navigation arrow can retire when the final page is shown.
       // Preserve native focus within the current period rather than blurring
       // an enclosing calendar popup or overriding a host's new focus target.
@@ -355,7 +361,7 @@ export class PeriodPicker {
         const current = activeElement()
         if (!current || current === focused || current === this.#document.body) this.focus()
       }
-    } finally { captionRetirement?.release() }
+    } finally { controlRetirement?.release() }
   }
 
   #onSelect = (event: MouseEvent): void => {
