@@ -202,7 +202,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   }
   function show() {
     bindEventRoot()
-    if (destroyed || options.disabled || options.inline || !element.isConnected) return
+    if (destroyed || options.disabled || input.matches(':disabled') || options.inline || !element.isConnected) return
     if (open) {
       // A host may have completed hidePopover() before the queued toggle.
       // Reconcile that closed native panel, but not a show still in its
@@ -271,6 +271,18 @@ function mountInput<Value>(host: HTMLElement, options: {
     } finally { committing = false }
   }
   const listen = { signal: events.signal }
+  // Native fieldsets disable the text control, not the div-based wheel.
+  // Stop a new selection at the panel boundary even if it was already open.
+  const guardDisabledSelection = (event: Event): void => {
+    if (!input.matches(':disabled')) return
+    const key = event.type === 'keydown' ? (event as KeyboardEvent).key : null
+    if (key === 'Escape') return
+    if (key !== 'Tab' && event.cancelable) event.preventDefault()
+    event.stopPropagation()
+  }
+  for (const type of ['keydown', 'click', 'pointerdown', 'touchstart', 'wheel', 'scroll']) {
+    popup.addEventListener(type, guardDisabledSelection, { ...listen, capture: true, passive: false })
+  }
   if (!options.inline && typeof popup.showPopover === 'function') {
     // A native close can also originate outside the binding. Check current
     // state, since the browser can coalesce several toggles into one event.
