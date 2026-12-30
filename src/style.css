@@ -352,8 +352,9 @@
   content: '';
   width: 0.375rem;
   height: 0.375rem;
-  border-block-start: 1.5px solid currentColor;
-  border-inline-end: 1.5px solid currentColor;
+  /* Keep the corner fixed; :dir(rtl) below mirrors its rotation once. */
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
   rotate: 45deg;
 }
 .sdp-calendar__nav--previous::before { rotate: -135deg; }
@@ -409,8 +410,9 @@
   width: 0.35rem;
   height: 0.35rem;
   flex: none;
-  border-inline-end: 1px solid currentColor;
-  border-block-end: 1px solid currentColor;
+  /* The caption opens vertically in either reading direction. */
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
   rotate: 45deg;
   translate: 0 -25%;
 }
