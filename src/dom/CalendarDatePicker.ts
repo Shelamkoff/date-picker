@@ -1341,14 +1341,13 @@ export class CalendarDatePicker {
     element.classList.toggle('is-in-range', day.inRange)
     element.classList.toggle('is-preview', day.preview)
     if (day.today) element.setAttribute('aria-current', 'date')
-    if (day.date) {
-      // The grid works with nominal civil days, including the extreme
-      // representable dates where the UTC carrier may itself overflow.
-      const nominal = new Date(0)
-      nominal.setUTCFullYear(day.year, day.month - 1, day.day)
-      if (Number.isFinite(nominal.getTime())) element.setAttribute('aria-label', formatter(nominal))
-      else element.setAttribute('aria-label', `${day.year}-${String(day.month).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`)
-    }
+    // Every represented cell describes its nominal civil day, even when
+    // that day has no selectable local instant. At the Date limits the
+    // nominal UTC carrier may itself overflow; retain the civil fallback.
+    const nominal = new Date(0)
+    nominal.setUTCFullYear(day.year, day.month - 1, day.day)
+    if (Number.isFinite(nominal.getTime())) element.setAttribute('aria-label', formatter(nominal))
+    else element.setAttribute('aria-label', `${day.year}-${String(day.month).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`)
     cell.append(element)
     this.#syncDayCellSelection(element)
     return cell
