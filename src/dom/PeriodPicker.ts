@@ -85,6 +85,25 @@ function updatedValue(current: string | null, patch: Partial<PeriodPickerOptions
   return current && parsePeriodValue(current, options.precision) && available(current, options) ? current : null
 }
 
+// Match the other picker adapters: only the latest successful mutation
+// may apply a structural patch after a getter has reentered the widget.
+class PeriodMutation {
+  #revision = 0
+
+  owns(revision: number): boolean { return revision === this.#revision }
+  invalidate(): void { this.#revision++ }
+
+  run<T>(action: (revision: number) => T): T {
+    const previous = this.#revision
+    const revision = ++this.#revision
+    try { return action(revision) }
+    catch (error) {
+      if (this.owns(revision)) this.#revision = previous
+      throw error
+    }
+  }
+}
+
 export class PeriodPicker {
   readonly element: HTMLDivElement
   readonly #document: Document
@@ -103,6 +122,7 @@ export class PeriodPicker {
   #yearPage: number | null = null
   #destroyed = false
   #renderRevision = 0
+  readonly #mutation = new PeriodMutation()
 
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
     const captured = captureOptions(options)
@@ -152,36 +172,43 @@ export class PeriodPicker {
   get value(): string | null { return this.#value }
   setValue(value: string | null): void {
     this.#assertAlive()
-    const next = this.#validate(value)
-    if (next === this.#value) return
-    this.#value = next
-    if (next) {
-      this.#year = Number(next.slice(0, 4))
-      this.#yearPage = null
-    }
-    this.#render()
+    this.#mutation.run(() => {
+      const next = this.#validate(value)
+      if (next === this.#value) return
+      this.#value = next
+      if (next) {
+        this.#year = Number(next.slice(0, 4))
+        this.#yearPage = null
+      }
+      this.#render()
+    })
   }
 
   update(options: Partial<PeriodPickerOptions>): void {
     this.#assertAlive()
-    const previous = this.#options
-    const previousValue = this.#value
-    const previousYear = this.#year, previousPage = this.#yearPage
-    const patch = captureOptions(options)
-    const next = resolve({ ...previous, ...patch })
-    const value = updatedValue(previousValue, patch, next)
-    this.#options = next
-    this.#value = value
-    try {
-      if (previous.precision !== next.precision || previousValue !== value) this.#yearPage = null
-      else if (this.#yearPage !== null) this.#yearPage = this.#clampYear(this.#yearPage)
-      this.#year = value && previousValue !== value ? Number(value.slice(0, 4)) : this.#clampYear(this.#year)
-      this.#render()
-    } catch (error) {
-      this.#options = previous; this.#value = previousValue; this.#year = previousYear; this.#yearPage = previousPage
-      this.#render()
-      throw error
-    }
+    this.#mutation.run(revision => {
+      const patch = captureOptions(options)
+      if (!this.#mutation.owns(revision)) return
+      const previous = this.#options
+      const previousValue = this.#value
+      const previousYear = this.#year, previousPage = this.#yearPage
+      const next = resolve({ ...previous, ...patch })
+      const value = updatedValue(previousValue, patch, next)
+      this.#options = next
+      this.#value = value
+      try {
+        if (previous.precision !== next.precision || previousValue !== value) this.#yearPage = null
+        else if (this.#yearPage !== null) this.#yearPage = this.#clampYear(this.#yearPage)
+        this.#year = value && previousValue !== value ? Number(value.slice(0, 4)) : this.#clampYear(this.#year)
+        this.#render()
+      } catch (error) {
+        if (this.#mutation.owns(revision)) {
+          this.#options = previous; this.#value = previousValue; this.#year = previousYear; this.#yearPage = previousPage
+          this.#render()
+        }
+        throw error
+      }
+    })
   }
 
   focus(): void {
@@ -199,6 +226,7 @@ export class PeriodPicker {
   }
   destroy(): void {
     if (this.#destroyed) return
+    this.#mutation.invalidate()
     this.#destroyed = true
     this.#events.abort(); this.element.remove()
   }
@@ -387,6 +415,7 @@ export class PeriodWheelPicker {
   #options: ResolvedPeriodOptions
   #value: string | null
   #destroyed = false
+  readonly #mutation = new PeriodMutation()
 
   constructor(host: HTMLElement, options: PeriodPickerOptions = {}) {
     const captured = captureOptions(options)
@@ -408,6 +437,7 @@ export class PeriodWheelPicker {
         if (this.#destroyed) return
         const next = selected ? periodFromDate(selected, options.precision) : null
         if (this.#value === next) return
+        this.#mutation.invalidate()
         this.#value = next
         const { onChange, onSelect } = options
         onChange?.(next, next ? 'select' : 'clear')
@@ -421,45 +451,50 @@ export class PeriodWheelPicker {
 
   setValue(value: string | null): void {
     this.#assertAlive()
-    const next = validatePeriod(value, this.#options)
-    this.#widget.setValue(next === null ? null : dateForPeriod(next, this.#options.precision))
-    this.#value = next
+    this.#mutation.run(revision => {
+      const next = validatePeriod(value, this.#options)
+      this.#widget.setValue(next === null ? null : dateForPeriod(next, this.#options.precision))
+      if (this.#mutation.owns(revision)) this.#value = next
+    })
   }
 
   update(options: Partial<PeriodPickerOptions>): void {
     this.#assertAlive()
-    const patch = captureOptions(options)
-    const next = resolve({ ...this.#options, ...patch })
-    const value = updatedValue(this.#value, patch, next)
-    const configuration = this.#configuration(next, value)
-    if (next.precision !== this.#options.precision) {
-      // The date widget's precision is construction-only. Build the new view
-      // before releasing the old one; preserve the host and current focus.
-      const old = this.#widget
-      const root = old.element.getRootNode()
-      const focused = 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : old.element.ownerDocument.activeElement
-      const focus = old.element.contains(focused) && !next.disabled && !next.readOnly
-        ? observeRetiringFocus(old.element, focused) : null
-      let widget: DatePicker
-      let lost = false
-      try {
-        widget = new DatePicker(this.#host, configuration)
-        this.#widget = widget
-        this.#options = next; this.#value = value
-        old.destroy()
-        lost = focus?.lost() ?? false
-      } finally { focus?.release() }
-      // Removing the old wheel may synchronously transfer focus or retire
-      // this replacement through a host blur listener.
-      if (lost && !this.#destroyed && this.#widget === widget && !this.#options.disabled && !this.#options.readOnly) widget.focus()
-    } else {
-      this.#widget.update(configuration)
-      this.#options = next; this.#value = value
-    }
+    this.#mutation.run(revision => {
+      const patch = captureOptions(options)
+      if (!this.#mutation.owns(revision)) return
+      const next = resolve({ ...this.#options, ...patch })
+      const value = updatedValue(this.#value, patch, next)
+      const configuration = this.#configuration(next, value)
+      if (next.precision !== this.#options.precision) {
+        // The date widget's precision is construction-only. Build the new view
+        // before releasing the old one; preserve the host and current focus.
+        const old = this.#widget
+        const root = old.element.getRootNode()
+        const focused = 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : old.element.ownerDocument.activeElement
+        const focus = old.element.contains(focused) && !next.disabled && !next.readOnly
+          ? observeRetiringFocus(old.element, focused) : null
+        let widget: DatePicker
+        let lost = false
+        try {
+          widget = new DatePicker(this.#host, configuration)
+          this.#widget = widget
+          this.#options = next; this.#value = value
+          old.destroy()
+          lost = focus?.lost() ?? false
+        } finally { focus?.release() }
+        // Removing the old wheel may synchronously transfer focus or retire
+        // this replacement through a host blur listener.
+        if (lost && !this.#destroyed && this.#widget === widget && !this.#options.disabled && !this.#options.readOnly) widget.focus()
+      } else {
+        this.#widget.update(configuration)
+        if (this.#mutation.owns(revision)) { this.#options = next; this.#value = value }
+      }
+    })
   }
 
   focus(): void { this.#assertAlive(); this.#widget.focus() }
-  destroy(): void { if (this.#destroyed) return; this.#destroyed = true; this.#widget.destroy() }
+  destroy(): void { if (this.#destroyed) return; this.#mutation.invalidate(); this.#destroyed = true; this.#widget.destroy() }
   #assertAlive(): void { if (this.#destroyed) throw new Error('PeriodPicker has been destroyed') }
 }
 
