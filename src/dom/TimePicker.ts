@@ -87,3 +87,5 @@ export class TimePicker {
   selectNow(): void { this.#widget.selectNow() }
   destroy(): void { this.#widget.destroy() }
 }
+
+export { captureOptions as captureTimeWidgetOptions }

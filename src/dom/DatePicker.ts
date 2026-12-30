@@ -1037,3 +1037,5 @@ function icon(document: Document, name: 'calendar' | 'clear' | 'clock'): HTMLSpa
   wrapper.append(svg)
   return wrapper
 }
+
+export { captureOptions as captureDateWidgetOptions }

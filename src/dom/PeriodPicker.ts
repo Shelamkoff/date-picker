@@ -508,3 +508,5 @@ export function createPeriodPicker(host: HTMLElement, options: PeriodPickerConfi
   if (view !== undefined && view !== 'calendar' && view !== 'wheel') throw new RangeError('Unknown period view')
   return view === 'wheel' ? new PeriodWheelPicker(host, options) : new PeriodPicker(host, options)
 }
+
+export { captureOptions as capturePeriodWidgetOptions }

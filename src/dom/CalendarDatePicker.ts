@@ -1356,3 +1356,5 @@ function isoWeekNumber(ordinal: number): number {
   const firstThursday = jan4 + 3 - ((civilWeekday(jan4) + 6) % 7)
   return 1 + Math.floor((thursday - firstThursday) / 7)
 }
+
+export { captureOptions as captureCalendarWidgetOptions }

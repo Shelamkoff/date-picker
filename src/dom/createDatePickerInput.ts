@@ -6,11 +6,11 @@ import { DatePickerController } from '../core/controller.js'
 import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText, parseSelectionText, resolveDateFormat, resolveDateTextBounds, type DateFieldFormat } from '../core/dateText.js'
 import { parsePeriodValue } from '../core/period.js'
 import { normalizeTimeValue } from '../core/time.js'
-import { CalendarDatePicker, type CalendarDatePickerOptions } from './CalendarDatePicker.js'
-import { DatePicker, type DatePickerWidgetOptions } from './DatePicker.js'
-import { createPeriodPicker, type PeriodPickerConfiguration } from './PeriodPicker.js'
+import { CalendarDatePicker, captureCalendarWidgetOptions, type CalendarDatePickerOptions } from './CalendarDatePicker.js'
+import { DatePicker, captureDateWidgetOptions, type DatePickerWidgetOptions } from './DatePicker.js'
+import { createPeriodPicker, capturePeriodWidgetOptions, type PeriodPickerConfiguration } from './PeriodPicker.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
-import { TimePicker, type TimePickerOptions } from './TimePicker.js'
+import { TimePicker, captureTimeWidgetOptions, type TimePickerOptions } from './TimePicker.js'
 
 type InputReason = 'input' | 'select' | 'clear' | 'today' | 'now' | 'reset'
 type InputSettings<Value, Options> = {
@@ -444,9 +444,10 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
   const view = config.view
   if (view !== undefined && view !== 'wheel' && view !== 'calendar' && view !== 'time' && view !== 'period') throw new RangeError('Unknown editable picker view')
   if (config.onChange != null && typeof config.onChange !== 'function') throw new TypeError('onChange must be a function')
-  const format = resolveDateFormat(config.format ?? 'locale', config.options?.locale)
-  if (config.view === 'calendar') {
-    const options = resolveDateTextBounds(config.options ?? {})
+  // The editable text parser and its child widget must agree on structural settings.
+  if (view === 'calendar') {
+    const options = resolveDateTextBounds(captureCalendarWidgetOptions(config.options ?? {}))
+    const format = resolveDateFormat(config.format ?? 'locale', options.locale)
     const mode = options.mode ?? 'single'
     const initial = config.value ?? (mode === 'range' ? { start: null, end: null } : mode === 'multiple' ? [] : null)
     return mountInput<CalendarSelectionValue>(host, {
@@ -458,8 +459,9 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       onChange: config.onChange,
     })
   }
-  if (config.view === 'time') {
-    const options = { ...config.options }
+  if (view === 'time') {
+    const options = captureTimeWidgetOptions(config.options ?? {})
+    resolveDateFormat(config.format ?? 'locale', options.locale)
     return mountInput<string | null>(host, {
       label: config.label ?? options.pickerLabel ?? 'Choose time', placeholder: options.placeholder ?? 'HH:mm',
       minWidth: 160, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, inline: options.inline,
@@ -470,8 +472,12 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       }, onChange: config.onChange,
     })
   }
-  if (config.view === 'period') {
-    const options = { ...config.options }
+  if (view === 'period') {
+    const settings = config.options ?? {}
+    const period = capturePeriodWidgetOptions(settings)
+    const { view: periodView, inline } = settings
+    const options = { ...period, ...(periodView === undefined ? {} : { view: periodView }), inline }
+    resolveDateFormat(config.format ?? 'locale', options.locale)
     const precision = options.precision ?? 'month'
     return mountInput<string | null>(host, {
       label: config.label ?? options.pickerLabel ?? (precision === 'month' ? 'Choose month' : 'Choose year'),
@@ -482,7 +488,9 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       closeAfter: () => options.view !== 'wheel', onChange: config.onChange,
     })
   }
-  const options = resolveDateTextBounds(config.options ?? {}, config.options?.enableTime)
+  const settings = captureDateWidgetOptions(config.options ?? {})
+  const options = resolveDateTextBounds(settings, settings.enableTime)
+  const format = resolveDateFormat(config.format ?? 'locale', options.locale)
   return mountInput<Date | null>(host, {
     label: config.label ?? options.pickerLabel ?? 'Choose date', placeholder: options.placeholder ?? dateTextPlaceholder(format, options.enableTime ?? false),
     minWidth: options.enableTime ? 368 : 256, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, inline: options.inline,
