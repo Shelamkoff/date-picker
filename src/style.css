@@ -624,3 +624,40 @@
     grid-template-columns: 1.5rem repeat(7, minmax(1.5rem, 1fr));
   }
 }
+
+/* Forced colors remove authored backgrounds and shadows. Keep the current
+   selection, pending range, today and keyboard focus distinguishable using
+   the user's system palette, without disabling forced-color adjustment. */
+@media (forced-colors: active) {
+  .sdp-datepicker__highlight { border: 1px solid CanvasText; }
+  .sdp-wheel:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* Transparent foregrounds are also forced to the system text color. Hide
+     the original glyph without hiding the native option or its preview. */
+  .sdp-wheel__option.is-input-preview { font-size: 0; }
+  .sdp-wheel__option.is-input-preview::after {
+    font-size: var(--sdp-option-font-size, 0.8125rem);
+  }
+  .sdp-calendar__day.is-today:not(.is-selected) { border: 1px solid currentColor; }
+  /* Keep the native text color on the canvas. A forced Highlight fill can
+     otherwise make Chromium's automatic text backplate obscure its glyphs. */
+  .sdp-calendar__cell:has(> :is(.is-in-range, .is-preview, .is-range-start, .is-range-end):not(:disabled))::before {
+    background: transparent;
+    border: 2px solid Highlight;
+  }
+  .sdp-calendar__cell:has(> .is-preview:not(:disabled))::before {
+    border-style: dashed;
+  }
+  .sdp-calendar__cell:has(> :is(.is-in-range, .is-preview, .is-range-start, .is-range-end):not(:disabled)):has(+ .sdp-calendar__cell > :is(.is-in-range, .is-preview, .is-range-start, .is-range-end):not(:disabled))::before {
+    border-inline-end-width: 0;
+  }
+  .sdp-calendar__cell:has(> :is(.is-in-range, .is-preview, .is-range-start, .is-range-end):not(:disabled)) + .sdp-calendar__cell:has(> :is(.is-in-range, .is-preview, .is-range-start, .is-range-end):not(:disabled))::before {
+    border-inline-start-width: 0;
+  }
+  .sdp-calendar__day:is(.is-in-range, .is-preview):not(.is-selected):not(:disabled) { background: transparent; }
+  .sdp-calendar__day:is(.is-selected, .is-range-start, .is-range-end),
+  .sdp-period__cell[aria-pressed='true'],
+  .sdp-period__cell[aria-pressed='true']:hover {
+    background: transparent;
+    border: 2px solid Highlight;
+  }
+}
