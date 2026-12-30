@@ -288,7 +288,9 @@ function mountInput<Value>(host: HTMLElement, options: {
     if (event.key === 'ArrowDown' || (event.key === 'Enter' && isDraftClean())) {
       event.preventDefault(); show(); widget.focus()
     } else if (event.key === 'Enter') {
-      event.preventDefault(); if (commit()) close()
+      event.preventDefault()
+      const lifetime = popupLifetime
+      if (commit() && !destroyed && popupLifetime === lifetime) close()
     }
   }, listen)
   element.addEventListener('keydown', event => {
