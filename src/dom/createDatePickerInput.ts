@@ -466,15 +466,20 @@ function mountInput<Value>(host: HTMLElement, options: {
   }
 }
 
+function captureInputChange<Value>(callback: ((value: Value, reason: InputReason) => void) | undefined): typeof callback {
+  if (callback != null && typeof callback !== 'function') throw new TypeError('onChange must be a function')
+  return callback
+}
+
 export function createDatePickerInput(host: HTMLElement, config: CalendarInputOptions): DatePickerInput<CalendarSelectionValue>
 export function createDatePickerInput(host: HTMLElement, config: TimeInputOptions | PeriodInputOptions): DatePickerInput<string | null>
 export function createDatePickerInput(host: HTMLElement, config?: WheelInputOptions): DatePickerInput<Date | null>
 export function createDatePickerInput(host: HTMLElement, config: WheelInputOptions | CalendarInputOptions | TimeInputOptions | PeriodInputOptions = {}): DatePickerInput<Date | null> | DatePickerInput<CalendarSelectionValue> | DatePickerInput<string | null> {
   const view = config.view
   if (view !== undefined && view !== 'wheel' && view !== 'calendar' && view !== 'time' && view !== 'period') throw new RangeError('Unknown editable picker view')
-  if (config.onChange != null && typeof config.onChange !== 'function') throw new TypeError('onChange must be a function')
   // The editable text parser and its child widget must agree on structural settings.
   if (view === 'calendar') {
+    const onChange = captureInputChange(config.onChange)
     const options = resolveDateTextBounds(captureCalendarWidgetOptions(config.options ?? {}))
     const format = resolveDateFormat(config.format ?? 'locale', options.locale)
     const mode = options.mode ?? 'single'
@@ -485,10 +490,11 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       create: (host, onChange) => new CalendarDatePicker(host, { ...options, inline: true, value: initial, onChange }),
       format: value => formatSelectionText(value, format), parse: text => parseSelectionText(text, format, mode),
       closeAfter: (value, reason) => reason === 'clear' || ((options.closeOnSelect ?? mode !== 'multiple') && (mode !== 'range' || Boolean(value && 'end' in value && value.end))),
-      onChange: config.onChange,
+      onChange,
     })
   }
   if (view === 'time') {
+    const onChange = captureInputChange(config.onChange)
     const options = captureTimeWidgetOptions(config.options ?? {})
     resolveDateFormat(config.format ?? 'locale', options.locale)
     return mountInput<string | null>(host, {
@@ -498,10 +504,11 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       format: value => value ?? '', parse: text => {
         if (!text) return null
         try { return normalizeTimeValue(text, options) === text ? text : undefined } catch (error) { if (error instanceof RangeError) return undefined; throw error }
-      }, onChange: config.onChange,
+      }, onChange,
     })
   }
   if (view === 'period') {
+    const onChange = captureInputChange(config.onChange)
     const settings = config.options ?? {}
     const period = capturePeriodWidgetOptions(settings)
     const { view: periodView, inline } = settings
@@ -514,9 +521,10 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       minWidth: 256, name: config.name, form: config.form, invalidMessage: config.invalidMessage, disabled: options.disabled, readOnly: options.readOnly, inline: options.inline,
       create: (host, onChange) => createPeriodPicker(host, { ...options, value: config.value ?? null, onChange }),
       format: value => value ?? '', parse: text => text ? parsePeriodValue(text, precision) ?? undefined : null,
-      closeAfter: () => options.view !== 'wheel', onChange: config.onChange,
+      closeAfter: () => options.view !== 'wheel', onChange,
     })
   }
+  const onChange = captureInputChange(config.onChange)
   const settings = captureDateWidgetOptions(config.options ?? {})
   const options = resolveDateTextBounds(settings, settings.enableTime)
   const format = resolveDateFormat(config.format ?? 'locale', options.locale)
@@ -533,6 +541,6 @@ export function createDatePickerInput(host: HTMLElement, config: WheelInputOptio
       const normalized = new DatePickerController(options, parsed).value
       return normalized && formatDateText(normalized, format, options.enableTime) === formatDateText(parsed, format, options.enableTime) ? normalized : undefined
     },
-    onChange: config.onChange,
+    onChange,
   })
 }
