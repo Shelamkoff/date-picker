@@ -889,6 +889,10 @@ function normalizeWheelInput(value: string, locale: string): string {
   return value
     .normalize('NFKD')
     .toLocaleLowerCase(locale)
+    // Greek lowercase sigma is contextual: a partial uppercase word may
+    // end in final sigma (ς) even when the complete label uses σ there.
+    // Treat both forms as the same letter for caseless prefix matching.
+    .replace(/ς/gu, 'σ')
     .replace(/\p{M}/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, '')
 }
