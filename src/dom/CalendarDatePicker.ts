@@ -718,14 +718,17 @@ export class CalendarDatePicker {
     this.#header.hidden = visible
     this.#grids.hidden = visible
     this.#footer.hidden = visible || (!this.#view.showToday && !this.#view.clearable)
-    this.#jump.hidden = !visible
     this.#caption.setAttribute('aria-expanded', String(visible))
+    this.#jump.hidden = !visible
   }
 
   #closePeriod(): void {
-    this.#period?.picker.destroy()
+    const period = this.#period
+    // A native blur during retirement can initiate a newer mutation. Remove
+    // ownership and expose the calendar before releasing the old subtree.
     this.#period = undefined
     this.#setPeriodVisibility(false)
+    period?.picker.destroy()
   }
 
   #backToCalendar = (): void => {
@@ -893,7 +896,9 @@ export class CalendarDatePicker {
   }
   #onFocusIn = (): void => this.#clearFocusCheck()
 
-  #onFocusOut = (): void => {
+  #onFocusOut = (): void => this.#queueFocusCheck()
+
+  #queueFocusCheck(checkDocument = false): void {
     if (!this.#open || this.#replacingGrid || this.#internalPointerId !== null) return
     const previous = this.#focusCheck
     const pending: FocusCheck = {}
@@ -908,7 +913,7 @@ export class CalendarDatePicker {
         this.#focusCheck = undefined
         if (!this.#open || this.#destroyed || this.#replacingGrid || this.#internalPointerId !== null) return
         const focus = this.#activeElement()
-        if (!focus || !this.element.contains(focus)) this.close()
+        if ((checkDocument && !this.#document.hasFocus()) || !focus || !this.element.contains(focus)) this.close()
       }, 0)
       if (this.#focusCheck === pending) pending.handle = handle
       else clearTimeout(handle)
@@ -1134,17 +1139,39 @@ export class CalendarDatePicker {
     this.#today.textContent = this.#view.todayLabel
     this.#today.hidden = !this.#view.showToday
     this.#today.disabled = todayDisabled
-    if (this.#period && (!open || this.#view.disabled || !this.#view.monthYearNavigation)) this.#closePeriod()
-    this.#footer.hidden = Boolean(this.#period || (!this.#view.showToday && !this.#view.clearable))
-    this.#footerClear.textContent = this.#view.clearLabel
-    this.#footerClear.hidden = !this.#view.clearable
-    this.#footerClear.disabled = this.#view.disabled || this.#view.readOnly || !hasSelection(value, this.mode)
-    if (month) {
-      this.#renderMonths(month, nextMonth)
+    const retireNavigation = month && open && !this.#view.disabled && !this.#view.monthYearNavigation
+      && (navigationFocus === this.#caption || this.#jump.contains(navigationFocus))
+    const retirement = retireNavigation ? observeRetiringFocus(this.element, navigationFocus) : null
+    try {
+      if (this.#period && (!open || this.#view.disabled || !this.#view.monthYearNavigation)) this.#closePeriod()
       if (this.#destroyed || revision !== this.#mutationRevision) return false
-      this.#syncPeriod(month)
-    }
-    if (this.#destroyed || revision !== this.#mutationRevision) return false
+      this.#footer.hidden = Boolean(this.#period || (!this.#view.showToday && !this.#view.clearable))
+      this.#footerClear.textContent = this.#view.clearLabel
+      this.#footerClear.hidden = !this.#view.clearable
+      this.#footerClear.disabled = this.#view.disabled || this.#view.readOnly || !hasSelection(value, this.mode)
+      if (month) {
+        this.#renderMonths(month, nextMonth)
+        if (this.#destroyed || revision !== this.#mutationRevision) return false
+        this.#syncPeriod(month)
+      }
+      if (this.#destroyed || revision !== this.#mutationRevision) return false
+      // Hiding the back control can defer its native blur until layout.
+      // Retire that still-active control first, so a blur listener gets to
+      // choose its own focus destination before we attempt any replacement.
+      if (retirement && !this.#period) {
+        if (this.#document.hasFocus() && this.#activeElement() === navigationFocus) {
+          (navigationFocus as HTMLElement).blur()
+          if (this.#destroyed || revision !== this.#mutationRevision) return false
+        }
+        if (retirement.lost()) {
+          this.#calendarFocusTarget().focus({ preventScroll: true })
+          if (this.#destroyed || revision !== this.#mutationRevision) return false
+        }
+        // A host can transfer focus to another document. The old frame's
+        // activeElement need not describe the actual focused document.
+        if (!this.#document.hasFocus()) this.#queueFocusCheck(true)
+      }
+    } finally { retirement?.release() }
     // A focused header arrow may become disabled at the newly viewed bound.
     // Restore available calendar focus before the popup's focusout check,
     // unless a host callback has already selected another destination.
@@ -1164,13 +1191,16 @@ export class CalendarDatePicker {
   }
 
   #renderMonths(month: CalendarMonth, next: CalendarMonth | null): void {
+    const revision = this.#mutationRevision
     const monthName = createMonthFormatter(this.#view.locale, 'long')(month.month)
     const numberLabel = createNumberFormatter(this.#view.locale, 1, false)
     const title = `${monthName} ${numberLabel(month.year)}`
     if (this.#monthTitle.textContent !== title) this.#monthTitle.textContent = title
     const quickNavigation = this.#view.monthYearNavigation && month.year >= 1 && month.year <= 9999
     this.#caption.hidden = !quickNavigation
+    if (this.#destroyed || revision !== this.#mutationRevision) return
     this.#caption.disabled = this.#view.disabled
+    if (this.#destroyed || revision !== this.#mutationRevision) return
     this.#monthTitle.classList.toggle('sdp-calendar__title--sr-only', quickNavigation)
     this.#caption.textContent = title
     if (this.#focusedDay === null || ![...month.days, ...(next?.days ?? [])].some(day =>
@@ -1183,7 +1213,6 @@ export class CalendarDatePicker {
     }
     const active = this.#activeElement()
     const ordinal = active && this.#grids.contains(active) ? Number((active as HTMLElement).dataset.dayOrdinal) : NaN
-    const revision = this.#mutationRevision
     const focus = Number.isFinite(ordinal) ? observeRetiringFocus(this.#grids, active) : null
     const wasReplacing = this.#replacingGrid
     let departed = false
