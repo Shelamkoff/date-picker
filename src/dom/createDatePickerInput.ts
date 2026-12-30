@@ -125,6 +125,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   let eventRoot: Node | undefined
   let releaseOutside: (() => void) | undefined
   let releaseValueWatch: (() => void) | undefined
+  let anchorObserver: ResizeObserver | undefined
   function watchInvalidValue() {
     // Native validation runs before submit. A script correcting .value
     // without an input event must be able to clear our stale custom error.
@@ -226,6 +227,12 @@ function mountInput<Value>(host: HTMLElement, options: {
       }
       input.setAttribute('aria-expanded', 'true')
       position()
+      // Container layout can resize the input without a viewport event.
+      // Watch the anchor's actual border box only while the panel is open.
+      if (!anchorObserver && window?.ResizeObserver) {
+        anchorObserver = new window.ResizeObserver(position)
+        anchorObserver.observe(input, { box: 'border-box' })
+      }
     } catch (error) { close(); throw error }
     finally { opening = wasOpening }
   }
@@ -236,6 +243,8 @@ function mountInput<Value>(host: HTMLElement, options: {
     if (!open || options.inline) return
     open = false
     popupLifetime++
+    anchorObserver?.disconnect()
+    anchorObserver = undefined
     hideNativePopover()
     popup.hidden = true
     input.setAttribute('aria-expanded', 'false')
