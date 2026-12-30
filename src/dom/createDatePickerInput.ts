@@ -49,7 +49,14 @@ interface Widget<Value> {
   destroy(): void
 }
 
-const documentIds = new WeakMap<Document, number>()
+// Independently loaded package copies must allocate IDs in the same document namespace.
+const PANEL_ID_KEY = Symbol.for('@shelamkoff/date-picker/input-panel-id')
+function nextPanelId(document: Document): string {
+  const registry = document as Document & { [PANEL_ID_KEY]?: number }
+  const id = (registry[PANEL_ID_KEY] ?? 0) + 1
+  registry[PANEL_ID_KEY] = id
+  return `sdp-date-input-panel-${id}`
+}
 
 function key(value: unknown): string {
   if (value === null || value === undefined) return ''
@@ -91,9 +98,7 @@ function mountInput<Value>(host: HTMLElement, options: {
   const popup = document.createElement('div')
   popup.className = 'sdp-date-input__panel'
   if (!options.inline) {
-    const id = (documentIds.get(document) ?? 0) + 1
-    documentIds.set(document, id)
-    popup.id = `sdp-date-input-panel-${id}`
+    popup.id = nextPanelId(document)
     input.setAttribute('role', 'combobox')
     input.setAttribute('aria-haspopup', 'dialog')
     input.setAttribute('aria-expanded', 'false')
