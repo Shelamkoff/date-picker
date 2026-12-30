@@ -205,7 +205,7 @@ The stylesheet exposes namespaced `--sdp-*` properties, including colors, contro
 
 The distributed JavaScript targets ES2022 and requires modern DOM, `Intl.DateTimeFormat`, `Intl.NumberFormat` and `requestAnimationFrame` support. Mouse-wheel events are consumed only while a non-looping wheel can move; at its first or last value, scrolling can continue on the surrounding page. Touch scrolling remains native. Users who enable `prefers-reduced-motion` receive immediate wheel positioning without inertial animation.
 
-Focused wheels use their current listbox option as the input target; direct typing does not add a separate form field or change the public value until a valid option is committed.
+Focused wheels use their current listbox option as the input target; direct typing does not add a separate form field or change the public value until a valid option is committed. When the public value is empty, clicking the displayed enabled draft option, confirming it with Enter or Space, or completing valid direct typing selects that value even if the wheel does not have another available option. Confirming an already committed value does not emit another change.
 
 ## Development
 

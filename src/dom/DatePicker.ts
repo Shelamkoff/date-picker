@@ -134,6 +134,21 @@ function captureOptions(options: DatePickerWidgetOptions & InternalWheelEvents):
   return snapshot
 }
 
+// Editable adapters construct the wheel before mounting their input. Share
+// a confirmation-time eligibility check for that one construction without
+// changing public widget options or retaining a registry entry afterward.
+const confirmationGuards = new WeakMap<HTMLElement, () => boolean>()
+
+export function withWheelConfirmationGuard<T>(host: HTMLElement, allowed: () => boolean, create: () => T): T {
+  const previous = confirmationGuards.get(host)
+  confirmationGuards.set(host, allowed)
+  try { return create() }
+  finally {
+    if (previous) confirmationGuards.set(host, previous)
+    else confirmationGuards.delete(host)
+  }
+}
+
 // Adapters must resolve their own option getters after acquiring the wheel's
 // mutation revision, not before forwarding a potentially stale patch.
 export const updateWheelOptions = Symbol('updateWheelOptions')
@@ -143,6 +158,7 @@ export class DatePicker {
   readonly element: HTMLDivElement
 
   readonly #eventMapper: WheelChangeDetailMapper | undefined
+  readonly #confirmationAllowed: (() => boolean) | undefined
   #controller: DatePickerController
   #view: ViewOptions
   #document: Document
@@ -184,6 +200,7 @@ export class DatePicker {
 
     options = captureOptions(options)
     this.host = host
+    this.#confirmationAllowed = confirmationGuards.get(host)
     this.#document = ownerDocument
     this.#eventMapper = (options as DatePickerWidgetOptions & InternalWheelEvents)[wheelChangeDetail]
     this.#view = resolveViewOptions(null, options)
@@ -503,6 +520,11 @@ export class DatePicker {
       columnWidth: width,
       loop: this.#view.loop,
       onChange: value => this.#selectPart(part, value),
+      // A focused wheel always displays the draft. Confirming that same
+      // option still creates a selection when no public value exists yet.
+      onConfirm: value => {
+        if ((this.#confirmationAllowed?.() ?? true) && this.#controller.value === null) this.#selectPart(part, value)
+      },
     })
   }
 

@@ -9,7 +9,7 @@ import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText
 import { parsePeriodValue } from '../core/period.js'
 import { normalizeTimeValue } from '../core/time.js'
 import { CalendarDatePicker, captureCalendarWidgetOptions, type CalendarDatePickerOptions } from './CalendarDatePicker.js'
-import { DatePicker, captureDateWidgetOptions, type DatePickerWidgetOptions } from './DatePicker.js'
+import { DatePicker, captureDateWidgetOptions, withWheelConfirmationGuard, type DatePickerWidgetOptions } from './DatePicker.js'
 import { createPeriodPicker, capturePeriodWidgetOptions, type PeriodPickerConfiguration } from './PeriodPicker.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 import { TimePicker, captureTimeWidgetOptions, type TimePickerOptions } from './TimePicker.js'
@@ -196,7 +196,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     invalid(false)
     dirty = false
   }
-  const widget = withGeneratedIdScope(popup, host, () => options.create(popup, (value, reason) => {
+  const createWidget = () => options.create(popup, (value, reason) => {
     if (destroyed) return
     const before = committedKey
     sync(value)
@@ -214,7 +214,9 @@ function mountInput<Value>(host: HTMLElement, options: {
         input.focus({ preventScroll: true })
       }
     }
-  }))
+  })
+  const widget = withGeneratedIdScope(popup, host, () =>
+    withWheelConfirmationGuard(popup, () => !input.matches(':disabled') && !input.readOnly, createWidget))
   const baseline = widget.value
   try {
     sync(baseline)

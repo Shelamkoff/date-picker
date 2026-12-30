@@ -18,6 +18,7 @@ export interface WheelColumnOptions {
   readonly visibleItems?: number
   readonly loop?: boolean
   readonly onChange: (value: number) => void
+  readonly onConfirm?: (value: number) => void
 }
 
 interface NativePreviewGesture {
@@ -46,6 +47,7 @@ export class WheelColumn {
   #itemHeight: number
   #visibleItems: number
   #onChange: (value: number) => void
+  #onConfirm: ((value: number) => void) | undefined
   #baseId: string
   #motion: WheelMotion
   #settleTimer: ReturnType<typeof setTimeout> | undefined
@@ -72,6 +74,7 @@ export class WheelColumn {
     this.#itemHeight = normalizeItemHeight(options.itemHeight)
     this.#visibleItems = normalizeVisibleItems(options.visibleItems)
     this.#onChange = options.onChange
+    this.#onConfirm = options.onConfirm
     const id = nextGeneratedId(options.idHost ?? ownerDocument, WHEEL_ID_KEY, id => ({ prefixes: [`sdp-wheel-${id}-option-`] }))
     this.#baseId = `sdp-wheel-${id}`
 
@@ -583,7 +586,7 @@ export class WheelColumn {
       this.#restoreNativePreview()
       return
     }
-    this.#chooseSourceIndex(sourceIndex)
+    this.#chooseSourceIndex(sourceIndex, true)
   }
 
   #handleBlur = (): void => {
@@ -597,7 +600,7 @@ export class WheelColumn {
       .map(({ index }) => index)
   }
 
-  #chooseSourceIndex(sourceIndex: number): void {
+  #chooseSourceIndex(sourceIndex: number, explicit = false): void {
     const item = this.#items[sourceIndex]
     if (!item || item.disabled) return
 
@@ -609,6 +612,7 @@ export class WheelColumn {
     this.#updateSelectionState()
     this.#motion.reset(this.#centralPositionForSource(sourceIndex))
     if (changed) this.#onChange(item.value)
+    else if (explicit) this.#onConfirm?.(item.value)
   }
 
   #move(step: number): void {
@@ -698,10 +702,15 @@ export class WheelColumn {
         break
       }
       case 'Enter':
-      case ' ':
+      case ' ': {
         event.preventDefault()
         this.recenter()
+        if (!discardedPreview && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+          const item = this.#items[this.#activeSourceIndex()]
+          if (item && !item.disabled) this.#onConfirm?.(item.value)
+        }
         break
+      }
       default:
         if (discardedPreview) this.recenter()
     }
@@ -765,7 +774,7 @@ export class WheelColumn {
   #commitInput(): void {
     const sourceIndex = this.#inputPreviewIndex
     if (sourceIndex < 0) return
-    this.#chooseSourceIndex(sourceIndex)
+    this.#chooseSourceIndex(sourceIndex, true)
   }
 
   #clearInputPreview(): void {
