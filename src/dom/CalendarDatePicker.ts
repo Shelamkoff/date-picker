@@ -1,5 +1,6 @@
 import { shouldIgnoreKey } from './keyboard.js'
 import { listenTreeEvent } from './tree-event.js'
+import { observeRetiringFocus } from './focus-ownership.js'
 import {
   CalendarSelectionController,
   civilDayNumber,
@@ -128,59 +129,6 @@ function createCalendarLabels(locale: string): CalendarLabels {
       })
       return beforeEra.format(value)
     },
-  }
-}
-
-// Replacing a focused date can synchronously run a host blur listener.
-// Observe the actual surviving focus through each enclosing shadow boundary,
-// without inspecting another document or leaving open-lifetime listeners.
-function observeGridFocus(grid: HTMLElement, active: Element | null): { lost: () => boolean; release: () => void } | null {
-  const document = grid.ownerDocument
-  if (!active || !document.hasFocus()) return null
-  let node = grid.getRootNode()
-  if (!('activeElement' in node) || node.activeElement !== active) return null
-  const scopes: Array<{ root: Document | ShadowRoot; before: Element | null }> = []
-  for (;;) {
-    const root = node as Document | ShadowRoot
-    scopes.push({ root, before: root.activeElement })
-    if (!('host' in root)) break
-    node = root.host.getRootNode()
-  }
-  let redirected: { root: Document | ShadowRoot; element: Element } | undefined
-  const rememberFocus = (event: Event): void => {
-    const root = event.currentTarget as Document | ShadowRoot
-    const element = root.activeElement
-    if (element && element === event.target) redirected = { root, element }
-  }
-  const attached: Array<Document | ShadowRoot> = []
-  const release = (): void => {
-    const errors: unknown[] = []
-    for (const root of attached.splice(0)) {
-      try { root.removeEventListener('focusin', rememberFocus, true) }
-      catch (error) { errors.push(error) }
-    }
-    if (errors.length === 1) throw errors[0]
-    if (errors.length > 1) throw new AggregateError(errors, 'Calendar focus capture cleanup failed')
-  }
-  try {
-    for (const { root } of scopes) {
-      attached.push(root)
-      root.addEventListener('focusin', rememberFocus, true)
-    }
-  } catch (error) {
-    try { release() }
-    catch (cleanup) { throw new AggregateError([error, cleanup], 'Calendar focus capture setup failed') }
-    throw error
-  }
-  return {
-    lost: () => document.hasFocus()
-      && !(redirected && redirected.root.activeElement === redirected.element)
-      && scopes.every(({ root, before }, index) => {
-        const focused = root.activeElement
-        return !focused || focused === document.body || focused === document.documentElement
-          || (index > 0 && focused === before)
-      }),
-    release,
   }
 }
 
@@ -1177,7 +1125,7 @@ export class CalendarDatePicker {
     const active = this.#activeElement()
     const ordinal = active && this.#grids.contains(active) ? Number((active as HTMLElement).dataset.dayOrdinal) : NaN
     const revision = this.#mutationRevision
-    const focus = Number.isFinite(ordinal) ? observeGridFocus(this.#grids, active) : null
+    const focus = Number.isFinite(ordinal) ? observeRetiringFocus(this.#grids, active) : null
     const wasReplacing = this.#replacingGrid
     let departed = false
     this.#replacingGrid = true

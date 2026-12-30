@@ -1,4 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
+import { observeRetiringFocus } from './focus-ownership.js'
 import { createMonthFormatter, createNumberFormatter } from '../core/format.js'
 import { parsePeriodValue, type PeriodPrecision } from '../core/period.js'
 import { DatePicker, type DatePickerWidgetOptions } from './DatePicker.js'
@@ -437,12 +438,20 @@ export class PeriodWheelPicker {
       const old = this.#widget
       const root = old.element.getRootNode()
       const focused = 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : old.element.ownerDocument.activeElement
-      const restoreFocus = old.element.contains(focused)
-      const widget = new DatePicker(this.#host, configuration)
-      this.#widget = widget
-      this.#options = next; this.#value = value
-      old.destroy()
-      if (restoreFocus && !next.disabled && !next.readOnly) widget.focus()
+      const focus = old.element.contains(focused) && !next.disabled && !next.readOnly
+        ? observeRetiringFocus(old.element, focused) : null
+      let widget: DatePicker
+      let lost = false
+      try {
+        widget = new DatePicker(this.#host, configuration)
+        this.#widget = widget
+        this.#options = next; this.#value = value
+        old.destroy()
+        lost = focus?.lost() ?? false
+      } finally { focus?.release() }
+      // Removing the old wheel may synchronously transfer focus or retire
+      // this replacement through a host blur listener.
+      if (lost && !this.#destroyed && this.#widget === widget && !this.#options.disabled && !this.#options.readOnly) widget.focus()
     } else {
       this.#widget.update(configuration)
       this.#options = next; this.#value = value
