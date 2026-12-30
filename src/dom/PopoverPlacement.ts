@@ -45,3 +45,19 @@ function nonNegative(value: number): number {
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
+
+/** Watch the actual anchor only while its popup is open. */
+export function observePopoverAnchor(anchor: HTMLElement, onResize: () => void): (() => void) | undefined {
+  const Observer = anchor.ownerDocument.defaultView?.ResizeObserver
+  if (!Observer) return
+  let active = true
+  const observer = new Observer(() => { if (active) onResize() })
+  // Border-box geometry matches getBoundingClientRect; keep the existing
+  // window resize/scroll fallback on platforms lacking this observation.
+  try { observer.observe(anchor, { box: 'border-box' }) }
+  catch {
+    try { observer.observe(anchor) }
+    catch { observer.disconnect(); return }
+  }
+  return () => { active = false; observer.disconnect() }
+}

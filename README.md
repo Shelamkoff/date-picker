@@ -59,7 +59,7 @@ const picker = new DatePicker(host, {
 
 When a direct wheel or calendar popup opens, it focuses its initial control unless the host has already transferred focus to another control. A queued focus operation from an older opening does not override the newer focus owner.
 
-The widget owns only the subtree it creates inside the supplied host. Calling `destroy()` removes that subtree and releases document, viewport and media-query listeners.
+The widget owns only the subtree it creates inside the supplied host. Calling `destroy()` removes that subtree and releases document, viewport and media-query listeners. Open direct popups recalculate their viewport placement when their anchor changes size, including a container resize without a window resize.
 
 ### Widget options
 

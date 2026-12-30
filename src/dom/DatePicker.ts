@@ -14,7 +14,7 @@ import {
   type DatePickerSnapshot,
   type MonthDisplay,
 } from '../core/index.js'
-import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
+import { observePopoverAnchor, resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 import { normalizeVisibleItems, WheelColumn, type WheelItem } from './WheelColumn.js'
 import { dispatchPickerChange, wheelChangeDetail, type InternalWheelEvents, type WheelChangeDetailMapper } from './change-event.js'
 
@@ -170,6 +170,7 @@ export class DatePicker {
   #releasePointerDown: (() => void) | null = null
   #releaseShadowScroll: (() => void) | null = null
   #viewportListening = false
+  #releaseAnchorResize: (() => void) | undefined
   #positionFramePending = false
   #cancelPositionFrame: (() => void) | undefined
   #focusCheckTimer: ReturnType<typeof setTimeout> | undefined
@@ -879,12 +880,15 @@ export class DatePicker {
     window.addEventListener('scroll', this.#handleViewportChange, { passive: true, capture: true })
     this.#releaseShadowScroll = listenShadowAncestorScroll(this.element, this.#handleViewportChange)
     this.#viewportListening = true
+    this.#releaseAnchorResize = observePopoverAnchor(this.element, this.#handleViewportChange)
   }
 
   #detachViewportListeners(): void {
     this.#cancelPositionFrame?.()
     this.#cancelPositionFrame = undefined
     this.#positionFramePending = false
+    this.#releaseAnchorResize?.()
+    this.#releaseAnchorResize = undefined
     const window = this.#document.defaultView
     if (!window || !this.#viewportListening) return
     window.removeEventListener('resize', this.#handleViewportChange)

@@ -17,7 +17,7 @@ import {
 } from '../core/calendar-selection.js'
 import { cloneDate, dayInterval, isValidDate } from '../core/calendar.js'
 import { createMonthFormatter, createNumberFormatter, formatDatePickerValue } from '../core/format.js'
-import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
+import { observePopoverAnchor, resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 import { PeriodPicker, type PeriodPickerOptions } from './PeriodPicker.js'
 import { suppressPeriodEvent, type InternalPeriodEvents } from './change-event.js'
 
@@ -330,6 +330,7 @@ export class CalendarDatePicker {
   #labels: { locale: string; value: CalendarLabels } | undefined
   #positionFrame: number | null = null
   #resizeObserver: ResizeObserver | undefined
+  #releaseAnchorResize: (() => void) | undefined
   readonly #unavailableOutsideDays = new WeakSet<HTMLButtonElement>()
   #listening = false
   #releasePointerDown: (() => void) | null = null
@@ -1358,9 +1359,12 @@ export class CalendarDatePicker {
     window?.addEventListener('scroll', this.#handleViewport, true)
     this.#releaseShadowScroll = listenShadowAncestorScroll(this.element, this.#handleViewport)
     this.#listening = true
+    this.#releaseAnchorResize = observePopoverAnchor(this.element, this.#handleViewport)
   }
   #detachListeners(): void {
     this.#clearFocusCheck()
+    this.#releaseAnchorResize?.()
+    this.#releaseAnchorResize = undefined
     if (this.#listening) {
       this.#releasePointerDown?.()
       this.#releasePointerDown = null
