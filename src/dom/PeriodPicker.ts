@@ -295,56 +295,67 @@ export class PeriodPicker {
     const title = monthMode ? years(first) : `${years(first)} – ${years(last)}`
     this.#title.hidden = precision === 'month'
     this.#title.textContent = title
-    this.#yearToggle.hidden = precision === 'year'
-    this.#yearToggle.disabled = Boolean(disabled)
-    this.#yearToggle.textContent = title
-    this.#yearToggle.setAttribute('aria-expanded', String(choosingYear))
-    this.#previous.setAttribute('aria-label', monthMode ? this.#options.previousYearLabel ?? this.#options.previousLabel ?? 'Previous year' : this.#options.previousLabel ?? 'Previous years')
-    this.#next.setAttribute('aria-label', monthMode ? this.#options.nextYearLabel ?? this.#options.nextLabel ?? 'Next year' : this.#options.nextLabel ?? 'Next years')
-    this.#previous.disabled = Boolean(disabled || this.#clampYear(first - 1) >= first)
-    if (this.#destroyed || revision !== this.#renderRevision) return
-    this.#next.disabled = Boolean(disabled || this.#clampYear(last + 1) <= last)
-    if (this.#destroyed || revision !== this.#renderRevision) return
-    this.#clear.hidden = !this.#options.clearable
-    this.#clear.disabled = Boolean(disabled || readOnly || !this.#value)
-    this.#clear.textContent = this.#options.clearLabel ?? 'Clear'
-    const today = new Date()
-    const current = monthMode ? monthText(today.getFullYear(), today.getMonth() + 1) : yearText(today.getFullYear())
-    const viewed = choosingYear ? yearText(this.#year) : this.#value
-    const buttons = Array.from({ length: monthMode ? 12 : last - first + 1 }, (_, index) => {
-      const value = monthMode ? monthText(first, index + 1) : yearText(first + index)
-      const button = this.#button('sdp-period__cell', monthMode ? months(index + 1) : years(first + index))
-      button.value = value
-      button.tabIndex = -1
-      button.disabled = Boolean(disabled || (choosingYear ? this.#clampYear(first + index) !== first + index : !this.#available(value)))
-      button.setAttribute('aria-pressed', String(value === viewed))
-      if (value === current) button.setAttribute('aria-current', 'date')
-      if (readOnly && !choosingYear) button.setAttribute('aria-disabled', 'true')
-      return button
-    })
-    const focusable = buttons.find(button => !button.disabled && button.value === (active ?? viewed ?? current)) ?? buttons.find(button => !button.disabled)
-    if (focusable) focusable.tabIndex = 0
-    if (direction) this.#grid.dataset.direction = direction === 1 ? 'next' : 'previous'
-    else delete this.#grid.dataset.direction
-    const retiring = active ? observeRetiringFocus(this.#grid, focused) : null
-    let restore = false
+    const captionRetirement = precision === 'year' && !disabled && focused === this.#yearToggle
+      ? observeRetiringFocus(this.element, focused) : null
     try {
-      this.#grid.replaceChildren(...buttons)
-      restore = retiring?.lost() ?? false
-    } finally { retiring?.release() }
-    // A blur handler may already have moved focus or rebuilt this view.
-    if (this.#destroyed || revision !== this.#renderRevision || (active && !restore)) return
-    if (destination === 'caption') this.#yearToggle.focus({ preventScroll: true })
-    else if (destination === 'grid') this.focus()
-    else if (restore) focusable?.focus({ preventScroll: true })
-    // The active navigation arrow can retire when the final page is shown.
-    // Preserve native focus within the current period rather than blurring
-    // an enclosing calendar popup or overriding a host's new focus target.
-    else if (!disabled && ((focused === this.#previous && this.#previous.disabled)
-      || (focused === this.#next && this.#next.disabled))) {
-      const current = activeElement()
-      if (!current || current === focused || current === this.#document.body) this.focus()
-    }
+      this.#yearToggle.hidden = precision === 'year'
+      if (this.#destroyed || revision !== this.#renderRevision) return
+      // Native blur can be deferred until layout when the caption is hidden.
+      // Give the host its normal opportunity to transfer focus before fallback.
+      if (captionRetirement && this.#document.hasFocus() && activeElement() === this.#yearToggle) this.#yearToggle.blur()
+      if (this.#destroyed || revision !== this.#renderRevision) return
+      this.#yearToggle.disabled = Boolean(disabled)
+      if (this.#destroyed || revision !== this.#renderRevision) return
+      this.#yearToggle.textContent = title
+      this.#yearToggle.setAttribute('aria-expanded', String(choosingYear))
+      this.#previous.setAttribute('aria-label', monthMode ? this.#options.previousYearLabel ?? this.#options.previousLabel ?? 'Previous year' : this.#options.previousLabel ?? 'Previous years')
+      this.#next.setAttribute('aria-label', monthMode ? this.#options.nextYearLabel ?? this.#options.nextLabel ?? 'Next year' : this.#options.nextLabel ?? 'Next years')
+      this.#previous.disabled = Boolean(disabled || this.#clampYear(first - 1) >= first)
+      if (this.#destroyed || revision !== this.#renderRevision) return
+      this.#next.disabled = Boolean(disabled || this.#clampYear(last + 1) <= last)
+      if (this.#destroyed || revision !== this.#renderRevision) return
+      this.#clear.hidden = !this.#options.clearable
+      this.#clear.disabled = Boolean(disabled || readOnly || !this.#value)
+      this.#clear.textContent = this.#options.clearLabel ?? 'Clear'
+      const today = new Date()
+      const current = monthMode ? monthText(today.getFullYear(), today.getMonth() + 1) : yearText(today.getFullYear())
+      const viewed = choosingYear ? yearText(this.#year) : this.#value
+      const buttons = Array.from({ length: monthMode ? 12 : last - first + 1 }, (_, index) => {
+        const value = monthMode ? monthText(first, index + 1) : yearText(first + index)
+        const button = this.#button('sdp-period__cell', monthMode ? months(index + 1) : years(first + index))
+        button.value = value
+        button.tabIndex = -1
+        button.disabled = Boolean(disabled || (choosingYear ? this.#clampYear(first + index) !== first + index : !this.#available(value)))
+        button.setAttribute('aria-pressed', String(value === viewed))
+        if (value === current) button.setAttribute('aria-current', 'date')
+        if (readOnly && !choosingYear) button.setAttribute('aria-disabled', 'true')
+        return button
+      })
+      const focusable = buttons.find(button => !button.disabled && button.value === (active ?? viewed ?? current)) ?? buttons.find(button => !button.disabled)
+      if (focusable) focusable.tabIndex = 0
+      if (direction) this.#grid.dataset.direction = direction === 1 ? 'next' : 'previous'
+      else delete this.#grid.dataset.direction
+      const retiring = active ? observeRetiringFocus(this.#grid, focused) : null
+      let restore = false
+      try {
+        this.#grid.replaceChildren(...buttons)
+        restore = retiring?.lost() ?? false
+      } finally { retiring?.release() }
+      // A blur handler may already have moved focus or rebuilt this view.
+      if (this.#destroyed || revision !== this.#renderRevision || (active && !restore)) return
+      if (destination === 'caption') this.#yearToggle.focus({ preventScroll: true })
+      else if (destination === 'grid') this.focus()
+      else if (restore) focusable?.focus({ preventScroll: true })
+      else if (captionRetirement?.lost()) this.focus()
+      // The active navigation arrow can retire when the final page is shown.
+      // Preserve native focus within the current period rather than blurring
+      // an enclosing calendar popup or overriding a host's new focus target.
+      else if (!disabled && ((focused === this.#previous && this.#previous.disabled)
+        || (focused === this.#next && this.#next.disabled))) {
+        const current = activeElement()
+        if (!current || current === focused || current === this.#document.body) this.focus()
+      }
+    } finally { captionRetirement?.release() }
   }
 
   #onSelect = (event: MouseEvent): void => {
