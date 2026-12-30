@@ -90,3 +90,23 @@ export function listenTreeEvent<K extends keyof GlobalEventHandlersEventMap>(
     for (const cleanup of cleanups) cleanup()
   }
 }
+
+/** Scroll never crosses a shadow boundary. Observe only containing scrollers
+ * in every enclosing shadow tree, alongside the widget's viewport listener. */
+export function listenShadowAncestorScroll(element: HTMLElement, callback: () => void): () => void {
+  const cleanups: Array<() => void> = []
+  let anchor: Node = element
+  let root = anchor.getRootNode()
+  while ('host' in root && root.nodeType === 11) {
+    const shadow = root as ShadowRoot
+    const localAnchor = anchor
+    const onScroll = (event: Event): void => {
+      if ((event.target as Node | null)?.contains(localAnchor)) callback()
+    }
+    shadow.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    cleanups.push(() => shadow.removeEventListener('scroll', onScroll, true))
+    anchor = shadow.host
+    root = anchor.getRootNode()
+  }
+  return () => { for (const cleanup of cleanups) cleanup() }
+}

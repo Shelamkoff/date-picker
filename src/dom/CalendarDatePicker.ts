@@ -1,5 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
-import { listenTreeEvent } from './tree-event.js'
+import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
 import { observeRetiringFocus } from './focus-ownership.js'
 import {
   CalendarSelectionController,
@@ -303,6 +303,7 @@ export class CalendarDatePicker {
   #resizeObserver: ResizeObserver | undefined
   #listening = false
   #releasePointerDown: (() => void) | null = null
+  #releaseShadowScroll: (() => void) | null = null
   #replacingGrid = false
   #internalPointerId: number | null = null
   #focusCheck: FocusCheck | undefined
@@ -1281,6 +1282,7 @@ export class CalendarDatePicker {
     const window = this.#document.defaultView
     window?.addEventListener('resize', this.#handleViewport, { passive: true })
     window?.addEventListener('scroll', this.#handleViewport, true)
+    this.#releaseShadowScroll = listenShadowAncestorScroll(this.element, this.#handleViewport)
     this.#listening = true
   }
   #detachListeners(): void {
@@ -1294,6 +1296,8 @@ export class CalendarDatePicker {
       const window = this.#document.defaultView
       window?.removeEventListener('resize', this.#handleViewport)
       window?.removeEventListener('scroll', this.#handleViewport, true)
+      this.#releaseShadowScroll?.()
+      this.#releaseShadowScroll = null
       this.#listening = false
     }
     if (this.#positionFrame !== null) {

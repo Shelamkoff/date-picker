@@ -80,3 +80,48 @@ test('nested shadow popup follows both outer and inner scrollers, including afte
     assert.deepEqual(result, { followingOuter: 7, followingInner: 7, reopened: 7, selectionUnchanged: true })
   } finally { await page.close() }
 })
+
+for (const family of ['wheel', 'calendar']) {
+  test(`${family} viewport placement changes side when its closed shadow ancestor scrolls`, async () => {
+    const page = await browser.newPage({ viewport: { width: 900, height: 900 }, timezoneId: 'UTC', reducedMotion: 'reduce' })
+    try {
+      await page.goto(url)
+      const result = await page.evaluate(async family => {
+        const { DatePicker, CalendarDatePicker } = await import('./dist/index.js')
+        const host = document.createElement('div')
+        host.style.cssText = 'position:fixed;top:0;left:100px'
+        document.body.append(host)
+        const root = host.attachShadow({ mode: 'closed' })
+        root.innerHTML = '<div id="scroll" style="height:850px;width:500px;overflow:auto"><div style="height:690px"></div><div id="mount" style="width:300px"></div><div style="height:1100px"></div></div>'
+        const style = document.createElement('style')
+        style.textContent = await (await fetch('./src/style.css')).text()
+        root.prepend(style)
+        const Picker = family === 'wheel' ? DatePicker : CalendarDatePicker
+        const picker = new Picker(root.querySelector('#mount'), { value: new Date(2026, 6, 14) })
+        const panel = picker.element.querySelector('[role=dialog]')
+        const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        const read = () => {
+          const anchor = picker.element.getBoundingClientRect()
+          const popup = panel.getBoundingClientRect()
+          return { side: popup.bottom < anchor.top ? 'above' : popup.top > anchor.bottom ? 'below' : 'overlap',
+            anchorTop: Math.round(anchor.top), popupTop: Math.round(popup.top), popupBottom: Math.round(popup.bottom) }
+        }
+        try {
+          root.querySelector('#scroll').scrollTop = 570
+          await frame()
+          picker.open()
+          await frame()
+          const initial = read()
+          root.querySelector('#scroll').scrollTop = 0
+          await frame()
+          const following = read()
+          return { initial, following, open: picker.isOpen }
+        } finally { picker.destroy(); host.remove() }
+      }, family)
+      assert.equal(result.initial.side, 'below', JSON.stringify(result))
+      assert.equal(result.following.side, 'above', JSON.stringify(result))
+      assert.ok(result.following.popupTop >= 0 && result.following.popupBottom <= 900, JSON.stringify(result))
+      assert.equal(result.open, true)
+    } finally { await page.close() }
+  })
+}

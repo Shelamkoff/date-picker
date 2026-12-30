@@ -1,5 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
-import { listenTreeEvent } from './tree-event.js'
+import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
 import { UnavailableSelectionError, type CalendarSelectionValue } from '../core/calendar-selection.js'
 import { isValidDate, normalizeBounds } from '../core/calendar.js'
 import { DatePickerController } from '../core/controller.js'
@@ -392,28 +392,8 @@ function mountInput<Value>(host: HTMLElement, options: {
     releaseOutside?.()
     const releasePointer = listenTreeEvent(element, 'pointerdown', outside, captureOutsideOwner)
     const releaseFocus = listenTreeEvent(element, 'focusin', outside, captureOutsideOwner)
-    // Scroll events do not cross a shadow boundary. Observe every enclosing
-    // shadow tree in addition to the existing viewport listener.
-    const releaseScroll: Array<() => void> = []
-    if (!options.inline) {
-      let anchor: Node = element
-      let root = next
-      while ('host' in root && root.nodeType === 11) {
-        const shadow = root as ShadowRoot
-        const localAnchor = anchor
-        const onScroll = (event: Event): void => {
-          if ((event.target as Node | null)?.contains(localAnchor)) position()
-        }
-        shadow.addEventListener('scroll', onScroll, { ...listen, capture: true })
-        releaseScroll.push(() => shadow.removeEventListener('scroll', onScroll, true))
-        anchor = shadow.host
-        root = anchor.getRootNode()
-      }
-    }
-    releaseOutside = () => {
-      releasePointer(); releaseFocus()
-      for (const release of releaseScroll) release()
-    }
+    const releaseScroll = options.inline ? undefined : listenShadowAncestorScroll(element, position)
+    releaseOutside = () => { releasePointer(); releaseFocus(); releaseScroll?.() }
     if (next === eventRoot) return
     if (eventRoot && eventRoot !== document) {
       eventRoot.removeEventListener('submit', submit, true)

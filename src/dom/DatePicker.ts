@@ -1,5 +1,5 @@
 import { shouldIgnoreKey } from './keyboard.js'
-import { listenTreeEvent } from './tree-event.js'
+import { listenShadowAncestorScroll, listenTreeEvent } from './tree-event.js'
 import {
   DatePickerController,
   cloneDate,
@@ -166,6 +166,7 @@ export class DatePicker {
   #minuteWheel: WheelColumn
   #documentListening = false
   #releasePointerDown: (() => void) | null = null
+  #releaseShadowScroll: (() => void) | null = null
   #viewportListening = false
   #positionFramePending = false
   #cancelPositionFrame: (() => void) | undefined
@@ -866,6 +867,7 @@ export class DatePicker {
     if (!window || this.#viewportListening) return
     window.addEventListener('resize', this.#handleViewportChange, { passive: true })
     window.addEventListener('scroll', this.#handleViewportChange, { passive: true, capture: true })
+    this.#releaseShadowScroll = listenShadowAncestorScroll(this.element, this.#handleViewportChange)
     this.#viewportListening = true
   }
 
@@ -877,6 +879,8 @@ export class DatePicker {
     if (!window || !this.#viewportListening) return
     window.removeEventListener('resize', this.#handleViewportChange)
     window.removeEventListener('scroll', this.#handleViewportChange, true)
+    this.#releaseShadowScroll?.()
+    this.#releaseShadowScroll = null
     this.#viewportListening = false
   }
 }
