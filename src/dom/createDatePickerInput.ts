@@ -175,7 +175,9 @@ function mountInput<Value>(host: HTMLElement, options: {
     const write = descriptor.set
     function set(this: HTMLInputElement, text: string) {
       write.call(this, text)
-      if (this === input && input.value !== draftText) readDraft()
+      // Native string coercion can destroy the binding. The retained input
+      // has completed its native write and no longer owns picker validity.
+      if (!destroyed && this === input && input.value !== draftText) readDraft()
     }
     Object.defineProperty(input, 'value', { configurable: true, get: descriptor.get, set })
     releaseValueWatch = () => {

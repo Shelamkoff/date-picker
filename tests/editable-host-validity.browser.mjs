@@ -240,3 +240,133 @@ test('native validity coercion can destroy the binding without restoring a retir
     }
   } finally { await browser.close() }
 })
+
+test('native value coercion cannot restore a retired picker validation error', async () => {
+  const { browser, url } = await launchTestBrowser()
+  try {
+    const page = await browser.newPage({ timezoneId: 'UTC' })
+    await page.goto(url)
+    for (const { view, initial } of cases) {
+      for (const scenario of ['replace', 'clear', 'new', 'preserve', 'throw', 'retainedSetter']) {
+        await page.evaluate(async ({ view, initial }) => {
+          const { createDatePickerInput } = await import('./dist/index.js')
+          const host = document.createElement('div')
+          document.body.replaceChildren(host)
+          const changes = []
+          const value = view === 'wheel' || view === 'calendar' ? new Date(initial + 'T00:00:00') : initial
+          window.fixture = { field: createDatePickerInput(host, {
+            view, value, format: 'iso', invalidMessage: 'Picker draft error',
+            onChange: (_, reason) => changes.push(reason),
+          }), changes }
+        }, { view, initial })
+        const input = page.locator('.sdp-date-input__field')
+        await input.fill('not available')
+        await input.press('Enter')
+        const observed = await page.evaluate(scenario => {
+          const { field, changes } = fixture
+          const retained = field.input
+          const draft = retained.validationMessage
+          const original = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+          const watched = Object.getOwnPropertyDescriptor(retained, 'value')
+          if (scenario !== 'new') retained.setCustomValidity('Old application error')
+          const before = retained.validationMessage
+          let coercions = 0
+          let threw = false
+          const failure = new Error('Host coercion failure')
+          const retire = () => {
+            field.destroy()
+            if (scenario !== 'preserve') retained.setCustomValidity(scenario === 'clear' ? '' : 'New native error')
+          }
+          try {
+            const text = {
+              toString() {
+                coercions++
+                if (scenario !== 'retainedSetter') retire()
+                if (scenario === 'throw') throw failure
+                return 'Native text'
+              },
+            }
+            if (scenario === 'retainedSetter') {
+              retire()
+              watched.set.call(retained, text)
+            } else retained.value = text
+          } catch (error) {
+            if (error !== failure) throw error
+            threw = true
+          }
+          return { draft, before, watched: watched.set !== original.set, coercions, threw,
+            value: retained.value, message: retained.validationMessage, valid: retained.validity.valid,
+            custom: retained.validity.customError, ariaInvalid: retained.getAttribute('aria-invalid'),
+            ownsValue: Object.hasOwn(retained, 'value'), ownsValidity: Object.hasOwn(retained, 'setCustomValidity'),
+            disconnected: !retained.isConnected, changes }
+        }, scenario)
+        const message = scenario === 'clear' ? '' : scenario === 'preserve' ? 'Old application error' : 'New native error'
+        assert.deepEqual(observed, {
+          draft: 'Picker draft error', before: scenario === 'new' ? 'Picker draft error' : 'Old application error',
+          watched: true, coercions: 1, threw: scenario === 'throw',
+          value: scenario === 'throw' ? 'not available' : 'Native text', message,
+          valid: !message, custom: Boolean(message), ariaInvalid: null,
+          ownsValue: false, ownsValidity: false, disconnected: true, changes: [],
+        }, view + ' ' + scenario)
+      }
+    }
+  } finally { await browser.close() }
+})
+
+test('an active invalid value watcher still reconciles native writes after host callbacks and resets', async () => {
+  const { browser, url } = await launchTestBrowser()
+  try {
+    const page = await browser.newPage({ timezoneId: 'UTC' })
+    await page.goto(url)
+    for (const { view, initial, next, other } of cases) {
+      for (const scenario of ['validity', 'value', 'reset']) {
+        await page.evaluate(async ({ view, initial }) => {
+          const { createDatePickerInput } = await import('./dist/index.js')
+          const form = document.createElement('form')
+          document.body.replaceChildren(form)
+          const convert = text => view === 'wheel' || view === 'calendar' ? new Date(text + 'T00:00:00') : text
+          const changes = []
+          const field = createDatePickerInput(form, {
+            view, value: convert(initial), format: 'iso', name: 'pick', invalidMessage: 'Picker draft error',
+            onChange: (_, reason) => changes.push(reason),
+          })
+          const submissions = []
+          form.addEventListener('submit', event => {
+            submissions.push({ prevented: event.defaultPrevented, text: new FormData(form).get('pick') })
+            event.preventDefault()
+          })
+          window.fixture = { field, form, convert, changes, submissions }
+        }, { view, initial })
+        const input = page.locator('input[name=pick]')
+        await input.fill('not available')
+        await input.press('Enter')
+        const observed = await page.evaluate(({ scenario, next, other }) => {
+          const { field, form, convert, changes, submissions } = fixture
+          const retained = field.input
+          const draft = retained.validationMessage
+          let coercions = 0
+          retained.value = {
+            toString() {
+              coercions++
+              if (scenario === 'validity') retained.setCustomValidity('New application error')
+              if (scenario === 'value') field.value = convert(other)
+              if (scenario === 'reset') { form.reset(); field.flushFormReset() }
+              return next
+            },
+          }
+          const afterWrite = { text: retained.value, message: retained.validationMessage }
+          retained.setCustomValidity('')
+          form.requestSubmit()
+          const value = field.value instanceof Date ? field.value.toISOString().slice(0, 10) : field.value
+          field.destroy()
+          return { draft, coercions, afterWrite, value, changes, submissions }
+        }, { scenario, next, other })
+        assert.deepEqual(observed, {
+          draft: 'Picker draft error', coercions: 1,
+          afterWrite: { text: next, message: scenario === 'validity' ? 'New application error' : '' },
+          value: next, changes: ['input'], submissions: [{ prevented: false, text: next }],
+        }, view + ' ' + scenario)
+      }
+    }
+  } finally { await browser.close() }
+})
