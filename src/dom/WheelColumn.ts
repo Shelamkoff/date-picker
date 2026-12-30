@@ -17,6 +17,7 @@ export interface WheelColumnOptions {
   readonly itemHeight?: number
   readonly visibleItems?: number
   readonly loop?: boolean
+  readonly selectionAllowed?: (() => boolean) | undefined
   readonly onChange: (value: number) => void
   readonly onConfirm?: (value: number) => void
 }
@@ -46,6 +47,7 @@ export class WheelColumn {
   #loop: boolean
   #itemHeight: number
   #visibleItems: number
+  readonly #selectionAllowed: (() => boolean) | undefined
   #onChange: (value: number) => void
   #onConfirm: ((value: number) => void) | undefined
   #baseId: string
@@ -73,6 +75,7 @@ export class WheelColumn {
     this.#loop = options.loop ?? false
     this.#itemHeight = normalizeItemHeight(options.itemHeight)
     this.#visibleItems = normalizeVisibleItems(options.visibleItems)
+    this.#selectionAllowed = options.selectionAllowed
     this.#onChange = options.onChange
     this.#onConfirm = options.onConfirm
     const id = nextGeneratedId(options.idHost ?? ownerDocument, WHEEL_ID_KEY, id => ({ prefixes: [`sdp-wheel-${id}-option-`] }))
@@ -534,7 +537,7 @@ export class WheelColumn {
   }
 
   #settleSelection(generation: number): void {
-    if (generation !== this.#motion.generation || !this.#items.length) return
+    if (generation !== this.#motion.generation || !this.#items.length || !this.#canCommitSelection()) return
     const position = this.#motion.target
     const sourceIndex = this.#sourceIndexForPosition(position)
     if (sourceIndex < 0) return
@@ -553,7 +556,7 @@ export class WheelColumn {
     }
 
     const item = this.#items[sourceIndex]
-    if (!item || item.disabled) return
+    if (!item || item.disabled || !this.#canCommitSelection()) return
 
     const changed = this.#value !== item.value
     this.#value = item.value
@@ -600,9 +603,18 @@ export class WheelColumn {
       .map(({ index }) => index)
   }
 
+  #canCommitSelection(): boolean {
+    if (this.#selectionAllowed?.() ?? true) return true
+    // The enabled gesture may finish after a native field/fieldset becomes
+    // disabled or readonly. Retire only the uncommitted visual draft.
+    this.#clearInput()
+    this.recenter()
+    return false
+  }
+
   #chooseSourceIndex(sourceIndex: number, explicit = false): void {
     const item = this.#items[sourceIndex]
-    if (!item || item.disabled) return
+    if (!item || item.disabled || !this.#canCommitSelection()) return
 
     this.#releaseNativePreview()
     this.#clearInput()

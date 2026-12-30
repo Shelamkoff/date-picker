@@ -9,7 +9,7 @@ import { dateTextPlaceholder, formatDateText, formatSelectionText, parseDateText
 import { parsePeriodValue } from '../core/period.js'
 import { normalizeTimeValue } from '../core/time.js'
 import { CalendarDatePicker, captureCalendarWidgetOptions, type CalendarDatePickerOptions } from './CalendarDatePicker.js'
-import { DatePicker, captureDateWidgetOptions, withWheelConfirmationGuard, type DatePickerWidgetOptions } from './DatePicker.js'
+import { DatePicker, captureDateWidgetOptions, withWheelSelectionGuard, type DatePickerWidgetOptions } from './DatePicker.js'
 import { createPeriodPicker, capturePeriodWidgetOptions, type PeriodPickerConfiguration } from './PeriodPicker.js'
 import { resolvePopoverVerticalPlacement } from './PopoverPlacement.js'
 import { TimePicker, captureTimeWidgetOptions, type TimePickerOptions } from './TimePicker.js'
@@ -216,7 +216,7 @@ function mountInput<Value>(host: HTMLElement, options: {
     }
   })
   const widget = withGeneratedIdScope(popup, host, () =>
-    withWheelConfirmationGuard(popup, () => !input.matches(':disabled') && !input.readOnly, createWidget))
+    withWheelSelectionGuard(popup, () => !input.matches(':disabled') && !input.readOnly, createWidget))
   const baseline = widget.value
   try {
     sync(baseline)

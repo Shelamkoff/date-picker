@@ -135,17 +135,17 @@ function captureOptions(options: DatePickerWidgetOptions & InternalWheelEvents):
 }
 
 // Editable adapters construct the wheel before mounting their input. Share
-// a confirmation-time eligibility check for that one construction without
+// a selection-time eligibility check for that one construction without
 // changing public widget options or retaining a registry entry afterward.
-const confirmationGuards = new WeakMap<HTMLElement, () => boolean>()
+const selectionGuards = new WeakMap<HTMLElement, () => boolean>()
 
-export function withWheelConfirmationGuard<T>(host: HTMLElement, allowed: () => boolean, create: () => T): T {
-  const previous = confirmationGuards.get(host)
-  confirmationGuards.set(host, allowed)
+export function withWheelSelectionGuard<T>(host: HTMLElement, allowed: () => boolean, create: () => T): T {
+  const previous = selectionGuards.get(host)
+  selectionGuards.set(host, allowed)
   try { return create() }
   finally {
-    if (previous) confirmationGuards.set(host, previous)
-    else confirmationGuards.delete(host)
+    if (previous) selectionGuards.set(host, previous)
+    else selectionGuards.delete(host)
   }
 }
 
@@ -158,7 +158,7 @@ export class DatePicker {
   readonly element: HTMLDivElement
 
   readonly #eventMapper: WheelChangeDetailMapper | undefined
-  readonly #confirmationAllowed: (() => boolean) | undefined
+  readonly #selectionAllowed: (() => boolean) | undefined
   #controller: DatePickerController
   #view: ViewOptions
   #document: Document
@@ -200,7 +200,7 @@ export class DatePicker {
 
     options = captureOptions(options)
     this.host = host
-    this.#confirmationAllowed = confirmationGuards.get(host)
+    this.#selectionAllowed = selectionGuards.get(host)
     this.#document = ownerDocument
     this.#eventMapper = (options as DatePickerWidgetOptions & InternalWheelEvents)[wheelChangeDetail]
     this.#view = resolveViewOptions(null, options)
@@ -519,11 +519,12 @@ export class DatePicker {
       ariaLabel: label,
       columnWidth: width,
       loop: this.#view.loop,
+      selectionAllowed: this.#selectionAllowed,
       onChange: value => this.#selectPart(part, value),
       // A focused wheel always displays the draft. Confirming that same
       // option still creates a selection when no public value exists yet.
       onConfirm: value => {
-        if ((this.#confirmationAllowed?.() ?? true) && this.#controller.value === null) this.#selectPart(part, value)
+        if ((this.#selectionAllowed?.() ?? true) && this.#controller.value === null) this.#selectPart(part, value)
       },
     })
   }
