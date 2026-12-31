@@ -216,11 +216,11 @@ export function daysInMonth(year: number, month: number): number {
 export function dateToParts(date: Date): DateParts {
   if (!isValidDate(date)) throw new RangeError('date must be a valid Date')
   return {
-    year: date.getFullYear(),
-    month: date.getMonth() + 1,
-    day: date.getDate(),
-    hour: date.getHours(),
-    minute: date.getMinutes(),
+    year: Date.prototype.getFullYear.call(date),
+    month: Date.prototype.getMonth.call(date) + 1,
+    day: Date.prototype.getDate.call(date),
+    hour: Date.prototype.getHours.call(date),
+    minute: Date.prototype.getMinutes.call(date),
   }
 }
 

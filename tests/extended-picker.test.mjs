@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CalendarSelectionController, parsePeriodValue, parseDateText, formatDateText, normalizeTimeValue, timeToDate, formatTimeValue, rangeIntersects, clampDate } from '../dist/core.js'
+import { dateToParts, CalendarSelectionController, parsePeriodValue, parseDateText, formatDateText, normalizeTimeValue, timeToDate, formatTimeValue, rangeIntersects, clampDate } from '../dist/core.js'
 
 test('adjacent month snapshots preserve selection, viewed month and listeners across a year boundary', () => {
   const picker = new CalendarSelectionController({ mode: 'range', now: () => new Date(2026, 11, 15, 12) })
@@ -67,4 +67,20 @@ test('range selection validates and stores the same supplied endpoints', () => {
   })
   assert.deepEqual([starts, ends], [1, 1])
   assert.deepEqual([controller.value.start.getDate(), controller.value.end.getDate()], [1, 2])
+})
+
+test('time formatting reads the native clock fields of a valid Date', () => {
+  const value = new Date(2024, 1, 29, 13, 45)
+  value.getHours = () => 24
+  value.getMinutes = () => 60
+  assert.equal(formatTimeValue(value), '13:45')
+})
+
+test('civil date parts come from the supplied instant even on a Date subclass', () => {
+  class CustomDate extends Date {
+    getMonth() { return 12 }
+    getDate() { return 31 }
+  }
+  assert.deepEqual(dateToParts(new CustomDate(2024, 1, 29, 13, 45)),
+    { year: 2024, month: 2, day: 29, hour: 13, minute: 45 })
 })

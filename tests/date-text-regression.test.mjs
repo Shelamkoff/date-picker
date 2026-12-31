@@ -122,3 +122,10 @@ test('editable bounds are captured before copying other option values', async ()
   assert.equal(result.minDate.getDate(), 5)
   assert.equal(source.minDate.getDate(), 1)
 })
+
+test('date text uses the same local instant as the picker when Date methods are shadowed', () => {
+  const local = new Date(2024, 1, 29, 13, 45)
+  local.getFullYear = () => 2023
+  local.getMinutes = () => 0
+  assert.equal(formatDateText(local, 'iso', true), '2024-02-29T13:45')
+})

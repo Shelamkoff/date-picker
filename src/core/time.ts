@@ -19,7 +19,7 @@ export function timeToDate(value: string): Date {
 
 export function formatTimeValue(value: Date): string {
   if (!isValidDate(value)) throw new RangeError('Time requires a valid Date')
-  return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`
+  return `${String(Date.prototype.getHours.call(value)).padStart(2, '0')}:${String(Date.prototype.getMinutes.call(value)).padStart(2, '0')}`
 }
 
 export function timePickerDateOptions(options: TimePickerConstraints) {

@@ -1,6 +1,6 @@
 import type { DateBounds } from './types.js'
 import type { CalendarSelectionMode, CalendarSelectionValue } from './calendar-selection.js'
-import { dayInterval, exactLocalDateTimes, isValidDate, cloneDate, startOfDay, yearInterval } from './calendar.js'
+import { dateToParts, dayInterval, exactLocalDateTimes, isValidDate, cloneDate, startOfDay, yearInterval } from './calendar.js'
 
 export const dateFieldFormats = ['locale', 'iso', 'dmy', 'mdy'] as const
 export type DateFieldFormat = typeof dateFieldFormats[number]
@@ -16,11 +16,14 @@ export function resolveDateFormat(format: DateFieldFormat, locale = 'en-US'): Ex
 const pad = (value: number) => String(value).padStart(2, '0')
 
 export function formatDateText(date: Date, format: Exclude<DateFieldFormat, 'locale'>, time = false) {
-  if (!isValidDate(date) || date.getFullYear() < 0 || date.getFullYear() > 9999) throw new RangeError('Date text requires a valid four-digit Gregorian year')
-  const [year, month, day] = [String(date.getFullYear()).padStart(4, '0'), pad(date.getMonth() + 1), pad(date.getDate())]
+  const parts = dateToParts(date)
+  if (parts.year < 0 || parts.year > 9999) throw new RangeError('Date text requires a valid four-digit Gregorian year')
+  const year = String(parts.year).padStart(4, '0')
+  const month = pad(parts.month)
+  const day = pad(parts.day)
   const text = format === 'dmy' ? `${day}.${month}.${year}` : format === 'mdy' ? `${month}/${day}/${year}` : `${year}-${month}-${day}`
   if (!time) return text
-  return `${text}${format === 'iso' ? 'T' : ' '}${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${text}${format === 'iso' ? 'T' : ' '}${pad(parts.hour)}:${pad(parts.minute)}`
 }
 
 export function dateTextPlaceholder(format: Exclude<DateFieldFormat, 'locale'>, time: boolean) {
