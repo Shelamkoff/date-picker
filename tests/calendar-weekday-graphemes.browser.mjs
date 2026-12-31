@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { launchTestBrowser } from './browser-support.mjs'
+import { installWeekdayReader, launchTestBrowser } from './browser-support.mjs'
 
 async function mountGraphemeFixture(page, inline) {
   await page.evaluate(async inline => {
@@ -30,10 +30,7 @@ async function mountGraphemeFixture(page, inline) {
       return {
         full, narrows, safe, hasSegmenter: Boolean(segmenter),
         panelFits: inline || Boolean(panel && panel.width > 0 && panel.height > 0 && panel.left >= -1 && panel.right <= innerWidth + 1), aria: headers.map(header => header.getAttribute('aria-label')),
-        compact: headers.map(header => {
-          const content = getComputedStyle(header, '::after').content
-          return content === 'none' || content === 'normal' ? null : JSON.parse(content)
-        }),
+        compact: headers.map(readCompactWeekday),
         fits: headers.every(header => header.clientWidth > 0 && header.clientHeight > 0
           && header.scrollWidth <= header.clientWidth + 1 && header.scrollHeight <= header.clientHeight + 1),
         text: headers.map(header => header.textContent),
@@ -47,6 +44,7 @@ test('compact weekday labels retain complete localized graphemes even when short
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 780 }, timezoneId: 'UTC', reducedMotion: 'reduce' })
     await page.goto(url)
+    await page.evaluate(installWeekdayReader)
     await mountGraphemeFixture(page, true)
     for (const width of [320,375]) {
       await page.setViewportSize({ width, height: 780 })
@@ -90,6 +88,7 @@ test('popup weekday labels remain complete and fit with or without optional grap
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 780 }, timezoneId: 'UTC', reducedMotion: 'reduce' })
     await page.goto(url)
+    await page.evaluate(installWeekdayReader)
     await mountGraphemeFixture(page, false)
     for (const hasSegmenter of [true, false]) {
       if (!hasSegmenter) await page.evaluate(() => {

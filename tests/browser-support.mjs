@@ -60,6 +60,16 @@ export async function launchTestBrowser({ rootDirectory } = {}) {
   }
 }
 
+/** Firefox preserves attr() in computed content. Other engines quote the resolved label. */
+export function installWeekdayReader() {
+  window.readCompactWeekday = header => {
+    const content = getComputedStyle(header, '::after').content
+    if (content === 'none' || content === 'normal') return null
+    if (content === 'attr(data-compact)') return header.getAttribute('data-compact')
+    return JSON.parse(content)
+  }
+}
+
 /** Choose through the real Palm UI combobox, never its hidden form control. */
 export async function chooseDemoOption(page, id, label) {
   const host = page.locator('#' + id)

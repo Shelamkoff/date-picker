@@ -499,7 +499,9 @@ export class WheelColumn {
     if (!gesture || this.#nativePreview !== gesture) return
     const owned = gesture.generation === this.#motion.generation && this.#interactive && !this.#destroyed
     this.#releaseNativePreview()
-    if (owned) this.recenter()
+    // WebKit can deliver the scroll event after the pointer has been
+    // released. Preserve any movement already visible in scrollTop.
+    if (owned && !this.#adoptScrollPosition()) this.recenter()
   }
 
   #handleWheel = (event: WheelEvent): void => {
@@ -525,13 +527,15 @@ export class WheelColumn {
 
   #handleScroll = (): void => {
     if (!this.#interactive || this.#destroyed || this.#motion.isMoving || this.#writing) return
+    this.#adoptScrollPosition()
+  }
 
+  #adoptScrollPosition(): boolean {
     const current = this.element.scrollTop
     const virtual = this.#physicalToVirtual(current, this.#motion.position)
-    // A scroll notification from the old preview write can arrive after
-    // pointerdown. Only genuine movement may supersede its gesture.
-    if (this.#nativePreview?.generation === this.#motion.generation
-      && Math.abs(virtual - this.#motion.position) <= POSITION_EPSILON) return
+    // A delayed notification of our own write must not schedule a commit
+    // of a keyboard draft or replace the current gesture.
+    if (Math.abs(virtual - this.#motion.position) <= POSITION_EPSILON) return false
     this.#releaseNativePreview()
     const generation = this.#motion.adopt(virtual)
 
@@ -541,6 +545,7 @@ export class WheelColumn {
     }
 
     this.#scheduleSettle(generation)
+    return true
   }
 
   #settleSelection(generation: number): void {

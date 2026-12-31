@@ -170,7 +170,6 @@ export class DatePicker {
   #valueElement: HTMLSpanElement
   #clearButton: HTMLButtonElement
   #popover: HTMLDivElement
-  readonly #wheelsViewport: HTMLDivElement
   #nowButton: HTMLButtonElement
   #timeSeparator: HTMLDivElement
   #colon: HTMLSpanElement
@@ -268,7 +267,9 @@ export class DatePicker {
 
     const wheels = this.#document.createElement('div')
     wheels.className = 'sdp-datepicker__wheels'
-    this.#wheelsViewport = wheels
+    // The listboxes own keyboard navigation. A scrollable wrapper can be
+    // an extra native tab stop even when its children are focusable.
+    wheels.tabIndex = -1
     popover.append(wheels)
 
     const highlight = this.#document.createElement('div')
@@ -643,10 +644,6 @@ export class DatePicker {
     this.#trigger.parentElement?.classList.toggle('is-open', open)
 
     this.#trigger.disabled = this.#view.disabled
-    // Chromium can make a scrollable viewport with no tabbable children a
-    // tab stop of its own. Do not retain that fallback in a disabled widget.
-    if (this.#view.disabled) this.#wheelsViewport.tabIndex = -1
-    else this.#wheelsViewport.removeAttribute('tabindex')
     if (this.#view.triggerId) this.#trigger.id = this.#view.triggerId
     else this.#trigger.removeAttribute('id')
     this.#trigger.setAttribute('aria-expanded', String(open))

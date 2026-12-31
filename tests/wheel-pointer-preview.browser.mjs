@@ -85,6 +85,24 @@ async function mount(page, { loop = false, cancelClick = false, shadow = false }
   })
 }
 
+test('a late scroll notification without movement cannot commit a keyboard preview', async () => {
+  const { browser, url } = await launchTestBrowser()
+  try {
+    const page = await openPage(browser, url)
+    for (const loop of [false, true]) {
+      await mount(page, { loop })
+      await page.clock.runFor(64)
+      await page.evaluate(() => wheel.dispatchEvent(new Event('scroll')))
+      await page.clock.runFor(150)
+      assert.deepEqual(await page.evaluate(() => readWheel()), {
+        value: 25, centered: 1, selected: 25, active: 1, buffer: '1', changes: [], distance: 0,
+      })
+      await page.keyboard.press('Enter')
+      assert.deepEqual(await page.evaluate(() => changes), [[1, 'select']])
+    }
+  } finally { await browser.close() }
+})
+
 test('nonselecting pointer gestures retire the discarded wheel preview without changing the model', async () => {
   const { browser, url } = await launchTestBrowser()
   try {

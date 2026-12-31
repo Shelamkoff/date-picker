@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { launchTestBrowser } from './browser-support.mjs'
+import { installWeekdayReader, launchTestBrowser } from './browser-support.mjs'
 
 test('narrow week-number calendars display distinguishable localized weekdays when possible', async () => {
   const { browser, url } = await launchTestBrowser()
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 780 }, timezoneId: 'UTC', reducedMotion: 'reduce' })
     await page.goto(url)
+    await page.evaluate(installWeekdayReader)
     await page.evaluate(async () => {
       const { CalendarDatePicker } = await import('./dist/index.js')
       const host = document.createElement('div')
@@ -23,10 +24,7 @@ test('narrow week-number calendars display distinguishable localized weekdays wh
         return {
           full: headers.map(header => header.textContent),
           aria: headers.map(header => header.getAttribute('aria-label')),
-          compact: headers.map(header => {
-            const style = getComputedStyle(header, '::after')
-            return style.content === 'none' || style.content === 'normal' ? null : JSON.parse(style.content)
-          }),
+          compact: headers.map(readCompactWeekday),
           visibleSizes: headers.map(header => Number.parseFloat(getComputedStyle(header).fontSize)),
           fits: headers.every(header => header.clientWidth > 0 && header.clientHeight > 0 && header.scrollWidth <= header.clientWidth + 1
             && header.scrollHeight <= header.clientHeight + 1),
@@ -94,6 +92,7 @@ test('long compact weekday names stay in their popup columns, also without optio
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 780 }, timezoneId: 'UTC', reducedMotion: 'reduce' })
     await page.goto(url)
+    await page.evaluate(installWeekdayReader)
     await page.evaluate(async () => {
       const { CalendarDatePicker } = await import('./dist/index.js')
       const host = document.createElement('div')
@@ -117,7 +116,7 @@ test('long compact weekday names stay in their popup columns, also without optio
           const headers = [...row.querySelectorAll('[role=columnheader]')]
           const rect = panel.getBoundingClientRect()
           return {
-            compact: headers.map(header => JSON.parse(getComputedStyle(header,'::after').content)),
+            compact: headers.map(readCompactWeekday),
             full: headers.map(header => header.textContent),
             fits: headers.every(header => header.clientWidth > 0 && header.clientHeight > 0 && header.scrollWidth <= header.clientWidth + 1 && header.scrollHeight <= header.clientHeight + 1),
             rowFits: row.scrollWidth <= row.clientWidth + 1,
@@ -138,7 +137,7 @@ test('long compact weekday names stay in their popup columns, also without optio
         return {
           full: headers.map(header => header.textContent),
           narrow: Array.from({ length: 7 }, (_, index) => new Intl.DateTimeFormat('pt-PT', { weekday: 'narrow', timeZone: 'UTC' }).format(new Date(Date.UTC(2023, 0, index + 1)))),
-          compact: headers.map(header => JSON.parse(getComputedStyle(header,'::after').content)),
+          compact: headers.map(readCompactWeekday),
           fits: headers.every(header => header.clientWidth > 0 && header.clientHeight > 0 && header.scrollWidth <= header.clientWidth + 1 && header.scrollHeight <= header.clientHeight + 1),
         }
       } finally {
