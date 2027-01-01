@@ -129,3 +129,45 @@ test('date text uses the same local instant as the picker when Date methods are 
   local.getMinutes = () => 0
   assert.equal(formatDateText(local, 'iso', true), '2024-02-29T13:45')
 })
+
+test('editing just the day keeps the time displayed for the previous value', () => {
+  const previous = new Date(2024, 1, 29, 13, 45)
+  previous.getHours = () => 0
+  previous.getMinutes = () => 30
+  const edited = parseDateText('2024-03-01', 'iso', true, previous)
+  assert.equal(formatDateText(edited, 'iso', true), '2024-03-01T13:45')
+})
+
+test('typed minutes cannot cross a bound with a custom numeric conversion', () => {
+  const min = new Date(2024, 2, 1, 13, 30)
+  min.valueOf = () => 0
+  const bounds = { min, max: null }
+  assert.equal(parseDateText('2024-03-01T13:29', 'iso', true, null, bounds), undefined)
+  assert.equal(parseDateText('2024-03-01T13:30', 'iso', true, null, bounds).getTime(), min.getTime())
+})
+
+test('editable bounds capture the actual instant before reading the other endpoint', async () => {
+  const { resolveDateTextBounds } = await import('../dist/core/index.js')
+  const shared = new Date(2024, 2, 1)
+  const bounds = resolveDateTextBounds({
+    minDate: shared,
+    get maxDate() {
+      shared.setDate(31)
+      return shared
+    },
+  })
+  assert.equal(formatDateText(bounds.minDate, 'iso'), '2024-03-01')
+  assert.equal(formatDateText(bounds.maxDate, 'iso'), '2024-03-31')
+})
+
+test('typed minutes snapshot a shared minimum before reading the maximum', () => {
+  const limit = new Date(2024, 2, 1, 13)
+  const value = parseDateText('2024-03-01T13:30', 'iso', true, null, {
+    min: limit,
+    get max() {
+      limit.setHours(14)
+      return limit
+    },
+  })
+  assert.deepEqual(value, new Date(2024, 2, 1, 13, 30))
+})

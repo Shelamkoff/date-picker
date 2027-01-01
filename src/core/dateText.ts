@@ -1,6 +1,6 @@
 import type { DateBounds } from './types.js'
 import type { CalendarSelectionMode, CalendarSelectionValue } from './calendar-selection.js'
-import { dateToParts, dayInterval, exactLocalDateTimes, isValidDate, cloneDate, startOfDay, yearInterval } from './calendar.js'
+import { dateToParts, dayInterval, exactLocalDateTimes, isValidDate, cloneDate, rangeIntersects, startOfDay, yearInterval } from './calendar.js'
 
 export const dateFieldFormats = ['locale', 'iso', 'dmy', 'mdy'] as const
 export type DateFieldFormat = typeof dateFieldFormats[number]
@@ -14,6 +14,11 @@ export function resolveDateFormat(format: DateFieldFormat, locale = 'en-US'): Ex
 }
 
 const pad = (value: number) => String(value).padStart(2, '0')
+
+// Read each instant before another option getter can mutate the same Date.
+function snapshot(value: Date | null | undefined): Date | null {
+  return isValidDate(value) ? cloneDate(value) : value ?? null
+}
 
 export function formatDateText(date: Date, format: Exclude<DateFieldFormat, 'locale'>, time = false) {
   const parts = dateToParts(date)
@@ -41,14 +46,17 @@ export function parseDateText(text: string, format: Exclude<DateFieldFormat, 'lo
   const year = Number(parts[iso ? 1 : 3])
   const month = Number(parts[iso || format === 'dmy' ? 2 : 1])
   const day = Number(parts[iso ? 3 : format === 'dmy' ? 1 : 2])
-  const hour = Number(parts[4] ?? (time ? previous?.getHours() : undefined) ?? 0)
-  const minute = Number(parts[5] ?? (time ? previous?.getMinutes() : undefined) ?? 0)
   if (!time) return dayInterval(year, month, day, false)?.[0]
+  // Use the instant shown by formatDateText for both the clock and DST fold.
+  previous = snapshot(previous)
+  const hour = Number(parts[4] ?? previous?.getHours() ?? 0)
+  const minute = Number(parts[5] ?? previous?.getMinutes() ?? 0)
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return undefined
   // Resolve the allowed occurrences before preferring the previous offset.
   // Clamping an excluded occurrence would change an otherwise valid wall time.
+  const bounds = timeBounds && { min: snapshot(timeBounds.min), max: snapshot(timeBounds.max) }
   const candidates = exactLocalDateTimes(year, month, day, hour, minute).filter(date =>
-    (!timeBounds?.min || date >= timeBounds.min) && (!timeBounds?.max || date <= timeBounds.max))
+    !bounds || rangeIntersects(date, date, bounds))
   if (isValidDate(previous)) {
     if (previous.getFullYear() === year && previous.getMonth() + 1 === month && previous.getDate() === day) {
       const expected = previous.getTime() + ((hour - previous.getHours()) * 60 + minute - previous.getMinutes()) * 60_000
@@ -87,11 +95,12 @@ export function resolveDateTextBounds<T extends { readonly minDate?: Date | null
   const lower = yearInterval(0, enableTime)?.[0]
   const upper = yearInterval(9999, enableTime)?.[1]
   if (!lower || !upper) throw new RangeError('Text date domain is not representable')
-  const { minDate: minimum, maxDate: maximum } = options
+  const minimum = snapshot(options.minDate)
   if (minimum != null && !isValidDate(minimum)) throw new RangeError('Invalid minDate')
+  const maximum = snapshot(options.maxDate)
   if (maximum != null && !isValidDate(maximum)) throw new RangeError('Invalid maxDate')
-  const minDate = minimum && minimum > lower ? cloneDate(minimum) : lower
-  const maxDate = maximum && maximum < upper ? cloneDate(maximum) : upper
+  const minDate = minimum && minimum > lower ? minimum : lower
+  const maxDate = maximum && maximum < upper ? maximum : upper
   function bounded(minDate: Date, maxDate: Date) {
     // Match object spread, including symbol keys, without reading either
     // date twice or letting another getter mutate a not-yet-cloned limit.
