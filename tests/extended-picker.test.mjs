@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dateToParts, CalendarSelectionController, parsePeriodValue, parseDateText, formatDateText, normalizeTimeValue, timeToDate, formatTimeValue, rangeIntersects, clampDate } from '../dist/core.js'
+import {
+  dateToParts, CalendarSelectionController, parsePeriodValue, parseDateText, formatDateText,
+  normalizeTimeValue, timeToDate, formatTimeValue, rangeIntersects, clampDate,
+  startOfDay, floorToMinute, ceilToMinute,
+} from '../dist/core.js'
 
 test('adjacent month snapshots preserve selection, viewed month and listeners across a year boundary', () => {
   const picker = new CalendarSelectionController({ mode: 'range', now: () => new Date(2026, 11, 15, 12) })
@@ -83,4 +87,29 @@ test('civil date parts come from the supplied instant even on a Date subclass', 
   }
   assert.deepEqual(dateToParts(new CustomDate(2024, 1, 29, 13, 45)),
     { year: 2024, month: 2, day: 29, hour: 13, minute: 45 })
+})
+
+test('startOfDay uses the same civil day as dateToParts for a custom Date', () => {
+  const date = new Date(2024, 1, 29, 13, 45)
+  date.getFullYear = () => 2023
+  assert.deepEqual(startOfDay(date), new Date(2024, 1, 29))
+})
+
+test('minute rounding uses the instant even when local second getters are shadowed', () => {
+  const date = new Date(2024, 1, 29, 23, 59, 45, 50)
+  date.getSeconds = date.getMilliseconds = () => 0
+  assert.deepEqual(floorToMinute(date), new Date(2024, 1, 29, 23, 59))
+  assert.deepEqual(ceilToMinute(date), new Date(2024, 2, 1))
+})
+
+test('clamping and intersection compare real instants for both values and bounds', () => {
+  const early = new Date(100)
+  const late = new Date(200)
+  early.getTime = () => 300
+  const limits = { min: early, max: late }
+  assert.equal(rangeIntersects(early, late, limits), true)
+  assert.deepEqual(clampDate(new Date(50), limits), new Date(100))
+  assert.equal(rangeIntersects(early, early, { min: late, max: null }), false)
+  assert.deepEqual(clampDate(early, { min: late, max: null }), late)
+  assert.throws(() => clampDate(late, { min: late, max: early }), RangeError)
 })

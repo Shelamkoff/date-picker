@@ -1,7 +1,11 @@
 import type { DateBounds, DateParts } from './types.js'
 
+function timestamp(date: Date): number {
+  return Date.prototype.getTime.call(date)
+}
+
 export function cloneDate(date: Date): Date {
-  return new Date(Date.prototype.getTime.call(date))
+  return new Date(timestamp(date))
 }
 
 export function isValidDate(date: unknown): date is Date {
@@ -85,12 +89,8 @@ export function localDate(
 }
 
 export function startOfDay(date: Date): Date {
-  if (!isValidDate(date)) throw new RangeError('date must be a valid Date')
-  const first = firstExactMinuteOfDay(
-    date.getFullYear(),
-    date.getMonth() + 1,
-    date.getDate(),
-  )
+  const { year, month, day } = dateToParts(date)
+  const first = firstExactMinuteOfDay(year, month, day)
   if (!first) {
     throw new RangeError('Local civil day has no representable whole minute')
   }
@@ -102,7 +102,14 @@ function isWholeLocalMinute(date: Date): boolean {
 }
 
 function nearestWholeLocalMinute(date: Date, direction: -1 | 1): Date {
-  const instant = Date.prototype.getTime.call(date)
+  if (!isValidDate(date)) throw new RangeError('date must be a valid Date')
+  const instant = timestamp(date)
+  // Historical local offsets can include seconds, so read the local clock.
+  const elapsed = Date.prototype.getSeconds.call(date) * 1000 + Date.prototype.getMilliseconds.call(date)
+  if (elapsed === 0) return new Date(instant)
+  const fast = new Date(instant - elapsed + (direction > 0 ? 60_000 : 0))
+  if (isWholeLocalMinute(fast)) return fast
+
   const alignedSecond = direction < 0
     ? Math.floor(instant / 1000) * 1000
     : Math.ceil(instant / 1000) * 1000
@@ -122,22 +129,10 @@ function nearestWholeLocalMinute(date: Date, direction: -1 | 1): Date {
 }
 
 export function floorToMinute(date: Date): Date {
-  if (!isValidDate(date)) throw new RangeError('date must be a valid Date')
-  if (isWholeLocalMinute(date)) return cloneDate(date)
-
-  const millisecondsIntoLocalMinute = date.getSeconds() * 1000 + date.getMilliseconds()
-  const fast = new Date(Date.prototype.getTime.call(date) - millisecondsIntoLocalMinute)
-  if (isWholeLocalMinute(fast) && fast.getTime() <= date.getTime()) return fast
   return nearestWholeLocalMinute(date, -1)
 }
 
 export function ceilToMinute(date: Date): Date {
-  if (!isValidDate(date)) throw new RangeError('date must be a valid Date')
-  if (isWholeLocalMinute(date)) return cloneDate(date)
-
-  const millisecondsIntoLocalMinute = date.getSeconds() * 1000 + date.getMilliseconds()
-  const fast = new Date(Date.prototype.getTime.call(date) + (60_000 - millisecondsIntoLocalMinute))
-  if (isWholeLocalMinute(fast) && fast.getTime() >= date.getTime()) return fast
   return nearestWholeLocalMinute(date, 1)
 }
 
@@ -185,15 +180,15 @@ export function normalizeBounds(
 
 function validBounds(min: Date | null, max: Date | null): boolean {
   return (min == null || isValidDate(min)) && (max == null || isValidDate(max))
-    && (min == null || max == null || min.getTime() <= max.getTime())
+    && (min == null || max == null || timestamp(min) <= timestamp(max))
 }
 
 export function clampDate(date: Date, { min, max }: DateBounds): Date {
   if (!isValidDate(date)) throw new RangeError('date must be a valid Date')
   if (!validBounds(min, max)) throw new RangeError('Invalid or inverted date bounds')
-  const time = date.getTime()
-  if (min && time < min.getTime()) return cloneDate(min)
-  if (max && time > max.getTime()) return cloneDate(max)
+  const time = timestamp(date)
+  if (min && time < timestamp(min)) return cloneDate(min)
+  if (max && time > timestamp(max)) return cloneDate(max)
   return cloneDate(date)
 }
 
@@ -437,8 +432,8 @@ export function nearestExistingCivilDateInYear(
 
 export function rangeIntersects(start: Date, end: Date, { min, max }: DateBounds): boolean {
   if (!isValidDate(start) || !isValidDate(end) || !validBounds(min, max)) return false
-  const first = start.getTime(), last = end.getTime()
-  return first <= last && (!min || last >= min.getTime()) && (!max || first <= max.getTime())
+  const first = timestamp(start), last = timestamp(end)
+  return first <= last && (!min || last >= timestamp(min)) && (!max || first <= timestamp(max))
 }
 
 export function dayInterval(
